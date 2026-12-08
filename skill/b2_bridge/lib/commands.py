@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import pathlib
+import re
 import shlex
 import time
 from typing import Any
@@ -186,11 +187,21 @@ def channel_of(word: str) -> str:
 
 
 def public(answer: str) -> str | None:
-    """The text to post when `answer` starts with the public mark, else None."""
+    """The text to post when `answer` starts with the public mark, else None. The mark may
+    sit in Markdown (`**[public] Hello!**`, `> [public] …`): the emphasis it opened stays."""
     text = str(answer or "").strip()
-    if not text[: len(PUBLIC_MARK)].lower() == PUBLIC_MARK:
+    match = _PUBLIC.match(text)
+    if match is None:
         return None
-    return text[len(PUBLIC_MARK) :].lstrip(": ").strip()
+    rest = text[match.end() :].strip()
+    opened = match.group(1).strip(" >#")
+    # `**[public] Hello!**`: the bold opened before the mark goes on the text after it.
+    if opened and rest and opened in rest.split("\n", 1)[0]:
+        rest = opened + rest
+    return rest
+
+
+_PUBLIC = re.compile(r"^([\s>#*_`~]*)\[public\][\s:*_`~]*", re.IGNORECASE)
 
 
 def order_target(rest: str) -> tuple[str, str, str] | None:
