@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Ouroboros runs its skills on Python 3.10 or later.
+target-version = "py310"
+line-length = 130
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP"]
