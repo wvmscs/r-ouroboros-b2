@@ -168,25 +168,26 @@ def remove(people: People, settings_owners: frozenset[str], rest: str, words: di
 
 
 def groups(people: People, words: dict[str, str], servers: Any = None) -> str:
-    """One line per group: its name and what it is; a server with its channels, named as
-    b2 names them now (`servers`: the answer of `b2_servers`, when it could be read)."""
+    """One line per channel, named as the owner writes it in /groupe: `#name` or
+    `geo:<hash>` for a plain channel, `SERVER#channel` for a channel of a server (names as
+    b2 gives them now; `servers` is the answer of `b2_servers`, when it could be read)."""
     if not people.groups:
         return say(words, "groups_empty")
     names = dict(server_names(servers))
     lines = [say(words, "groups_header")]
     for group in people.groups:
         group_id = str(group.get("id"))
-        if group_id.startswith("srv:"):
-            server_id = group_id[4:]
-            name = names.get(server_id) or str(group.get("name") or "")
-            if not name or name == group_id or name == server_id:
-                name = server_id[:8]
-            channels = ", ".join("#" + n.lstrip("#") for _, n in server_channels(servers, server_id)) or "-"
-            lines.append(say(words, "group_server", name=name, channels=channels))
-        elif group_id.startswith("geo:"):
-            lines.append(say(words, "group_geo", name=group_id))
-        else:
-            lines.append(say(words, "group_channel", name=group_id))
+        if not group_id.startswith("srv:"):
+            lines.append(group_id)
+            continue
+        server_id = group_id[4:]
+        name = names.get(server_id) or str(group.get("name") or "")
+        if not name or name in (group_id, server_id):
+            name = server_id[:8]
+        channels = server_channels(servers, server_id)
+        if not channels:
+            lines.append(name)
+        lines += [f"{name}#{label.lstrip('#')}" for _, label in channels]
     return "\n".join(lines)
 
 
