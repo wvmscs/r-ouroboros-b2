@@ -44,8 +44,8 @@ def node_of(status: Any) -> Node | None:
 
 @dataclass(frozen=True)
 class Admission:
-    """Who may reach Ouroboros through the place, besides the owner (the owner's choice,
-    2026-12-08): only the correspondents and groups named in the settings. A group is a
+    """Who may reach Ouroboros through the place, besides the owners: the correspondents
+    bound by invitation and the groups the owners brought the node into. A group is a
     conversation id (`srv:<server>/<channel>`, `#name`, `geo:<hash>`) or a whole server
     (`srv:<server>`). Inside, the owner still sets each conversation in Circles."""
 
@@ -59,18 +59,6 @@ class Admission:
             return True
         server = conversation_id.split("/", 1)[0] if conversation_id.startswith("srv:") else ""
         return bool(server) and server in self.groups
-
-
-def parse_groups(text: str) -> frozenset[str]:
-    """Group conversation ids written by hand: `srv:<server>/<channel>`, `#name` or `geo:<hash>`."""
-    groups = set()
-    for word in re.split(r"[\s,;]+", str(text or "").strip()):
-        if not word:
-            continue
-        if not (word.startswith(("srv:", "#", "geo:")) and len(word) > 1):
-            raise ValueError(word[:32])
-        groups.add(word if not word.startswith("#") else word.lower())
-    return frozenset(groups)
 
 
 def _iso(timestamp_ms: Any) -> str | None:

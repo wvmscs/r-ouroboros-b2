@@ -76,6 +76,15 @@ def call(name, args):
     if name == "b2_join":
         record({"join": args.get("channel")})
         return ok({"channel": args.get("channel")})
+    if name == "b2_refuse":
+        record({"refuse": args.get("peer"), "code": args.get("code")})
+        return ok({"refused": True})
+    if name == "b2_leave":
+        record({"leave": args.get("channel")})
+        return ok({"left": True})
+    if name == "b2_server_leave":
+        record({"server_leave": args.get("server")})
+        return ok({"left": True})
     if name == "b2_server_join":
         record({"server_join": args.get("link")})
         return ok({"joined": True})

@@ -2,40 +2,62 @@
 
 A bridge between [Ouroboros](https://github.com/razzant/ouroboros) and **b2**, the core of
 the decentralised messenger NodusRetis. The owner talks with Ouroboros in private messages
-of b2, from a phone or any b2 node. People and groups the owner lists talk with Ouroboros
-too, without giving it orders. French version: [`README.fr.md`](README.fr.md).
+of b2, from a phone or any b2 node. People the owner invites, and groups the owner brings
+it into, talk with Ouroboros too, without giving it orders. French version: [`README.fr.md`](README.fr.md).
 
 The bridge is an Ouroboros **extension skill** (`skill/b2_bridge/`). It does not change
 Ouroboros. It works like the Telegram bridge that comes with Ouroboros.
 
-## What it does (version 0.2)
+## What it does (version 0.3)
 
-- Your private messages to the Ouroboros b2 node go into the Ouroboros chat, as if you
-  typed them in the window. Your photos go in as images.
-- Ouroboros's answers to those messages come back to you in b2.
-- Owner commands work as in the window (`/status`, `/panic`…). The first slash command
-  binds your b2 conversation as the owner's chat; send it a second time to run it.
-- Only you give orders: your b2 fingerprints (one per device: phone, computer).
-- **Correspondents and groups, listed by you.** The people (fingerprints) and groups you
-  list in the settings reach Ouroboros through the **b2 place** (the "Places" of
-  Ouroboros). Ouroboros answers them with its tool `b2_reply`, only in a listed
-  conversation. What they say is never an order. In **Places** you choose the place's
-  state (Silent by default), what wakes Ouroboros (default: a private message, a
-  mention) and its circle.
-- Everyone else is ignored before Ouroboros: the bridge counts their private messages
-  and does not read them; it does not read groups that are not listed.
-- Send the Ouroboros node a server link in private: the node joins the server and adds
-  it to the listed groups.
+It follows the invitation model of ouroboros-rs.
+
+- **Owners** talk with Ouroboros in private. Your messages go into the Ouroboros chat, as
+  if you typed them in the window; your photos go in as images. The answers come back to
+  you in b2. Only owners give orders. Owner commands of Ouroboros work as in the window
+  (`/status`, `/panic`…): the first one binds your b2 conversation as the owner's chat;
+  send it a second time to run it.
+- **Correspondents** are invited by an owner (`/inviter "note"`). They talk with
+  Ouroboros in private, without giving orders.
+- **Groups**: an owner brings the node into a server or a channel (`/joindre`, or a server
+  link pasted alone). Ouroboros reads them and answers there; what is said there is never
+  an order.
+- **Anyone else** gets b2's refusal. The model is not called.
 - It keeps no message: not on disk, not in the logs.
+
+Correspondents and groups reach Ouroboros through the **b2 place** (the "Places" of
+Ouroboros): this is how Ouroboros hears people who are not its owner.
+
+### Commands, in private, owners only
+
+The bridge runs them itself, never the model. Its answers are in `skill/b2_bridge/texts/`.
+
+| Command | Effect |
+| --- | --- |
+| `/inviter "note"` (`/invite`) | An invitation for a correspondent, valid once for 7 days; the note says for whom |
+| `/proprietaire` (`/owner`) | An invitation for one more owner, valid once for 24 h |
+| `/invitations` | The invitations: number, note, dates, used (by whom) or not |
+| `/revoquer N` (`/revoke`) | Cancels invitation N if it is not used |
+| `/proprietaires` (`/owners`) | The owners |
+| `/correspondants` (`/correspondents`) | The correspondents |
+| `/retirer <fingerprint>` (`/remove`) | Unbinds an owner or a correspondent; the last owner stays |
+| `/joindre <link>` (`/join`) | Enters a server (a server link alone is enough) or a private channel |
+| `/joindre #name [password]` | Enters a plain channel, public or with a password |
+| `/joindre geo:<geohash>` | Enters a location channel |
+| `/groupes` (`/groups`) | The groups |
+| `/quitter <group>` (`/leave`) | Leaves a group |
+| `/aide` | The list |
+
+An owner can also invite the node to a server from the app: the server sends its
+invitation to the node, and the bridge follows it when it comes from an owner.
 
 ## What you need
 
 - Ouroboros 7.13.3 or later (PluginAPI 2.7 or later), on macOS or Linux.
 - A b2 node on the same computer, under the same user account (`b2 run`), with its own
   identity. The bridge starts `b2 mcp --allow-send` beside it, and nothing more: never
-  `--allow-admin` nor `--allow-panic`.
-- Your fingerprints: the bridge hears only them. Your app gets in touch with the Ouroboros
-  node by opening its invitation (step 6).
+  `--allow-admin` nor `--allow-panic`. Leave the node's "new private correspondents" on
+  "accept": the node does not know the bridge's invitation codes.
 
 ## Install
 
@@ -48,31 +70,24 @@ Ouroboros. It works like the Telegram bridge that comes with Ouroboros.
    (Use your own data folder if you set `OUROBOROS_DATA_DIR`.)
 2. In Ouroboros, open **Skills**. Find **b2 (NodusRetis)**.
 3. Review the skill, or choose **Skip review** if you trust these files.
-4. Turn the skill on. Accept the permissions it asks for: send your messages into the
+4. Turn the skill on. Accept the permissions it asks for: send owner messages into the
    chat (`inject_chat`), read the chat's answers (`chat.outbound`) and bring
    correspondents and groups to the b2 place (`presence`).
-5. Open the skill's settings (**Settings → Skill settings → b2 (NodusRetis)**). Enter the
-   fingerprint of **each of your own** b2 devices: 64 hexadecimal characters each,
-   separated by spaces or lines. Choose **Save**.
-6. On the Ouroboros computer, make the node's invitation (an admin order of b2, yours):
+5. On the Ouroboros computer, under the node's account, sign the invitations once (an
+   admin order of b2, the administrator's):
 
    ```sh
-   b2 service invite --name Ouroboros --kind agent
+   python3 tools/invite.py
    ```
 
-   Open its link on your phone (or scan its QR code). The app shows **Ouroboros** as a
-   private conversation; the bridge answers its `hello` with `welcome`.
-7. Write to **Ouroboros** in that conversation.
-
-To let correspondents and groups in:
-
-1. In the skill's settings, list them: **Correspondents heard** (fingerprints) and
-   **Groups heard** (`srv:<server>`, `srv:<server>/<channel>`, `#name`, `geo:<hash>`).
-   Choose **Save**. A plain channel (`#name`, `geo:`) is joined at the next start of the
-   bridge; a server is joined when you send the node its link in private.
-2. Open **Places**. Add **b2**, whole account. The place starts **Silent**: Ouroboros reads
-   and answers nothing there. Set it to **Active** when you are ready.
-3. Ouroboros wakes for these messages only when its consciousness is on (`/bg start`).
+   It keeps the two signed manifests in the skill's state folder and prints an owner
+   invitation. Run it again when the node's relays change. Options: `--state <folder>`,
+   `--b2 <program>`, `--home <B2_HOME>`.
+6. Open the owner invitation on your phone (tap the link, or scan it). The app shows the
+   service with 👑. Write to it.
+7. In Ouroboros, open **Places**. Add **b2**, whole account, once. The place starts
+   **Silent**; set it to **Active**. Ouroboros wakes for correspondents and groups only
+   when its consciousness is on (`/bg start`).
 
 After an update of the skill, restart Ouroboros: the worker that runs tools keeps the
 old code until then.
@@ -81,22 +96,22 @@ old code until then.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| Owner's b2 fingerprints | none (required) | The fingerprints of your own b2 devices, one per device. |
-| Correspondents heard | none | Fingerprints of people Ouroboros may talk with in private. |
-| Groups heard | none | `srv:<server>` (whole server), `srv:<server>/<channel>`, `#name` or `geo:<hash>`. |
+| Owners set by hand | none | b2 fingerprints of owners, besides those bound by invitation. |
 | b2 program | `b2` | The b2 program, found in the PATH. |
 | b2 data folder | b2's default | The node's data folder (`B2_HOME`). |
-| Name in b2 | `Ouroboros` | The name given to the node's invitation (`b2 service invite --name`). |
+| Name in b2 | `Ouroboros` | The name in the invitations and the welcome. |
+| Owner mark | `👑` | After the name for owners; empty for none. |
+| Language | `fr` | The language of the bridge's answers: `fr` or `en`. |
 
 A server started by a service unit can set them in the environment instead:
 
 ```sh
-# B2_BRIDGE_OWNERS="<fp1> <fp2>"      # no default: required
-# B2_BRIDGE_CORRESPONDENTS=            # default: none
-# B2_BRIDGE_GROUPS=                    # default: none
-# B2_BRIDGE_COMMAND=b2                  # default: b2
-# B2_BRIDGE_HOME=                       # default: b2's own folder
+# B2_BRIDGE_OWNERS="<fp1> <fp2>"      # default: none
+# B2_BRIDGE_COMMAND=b2                 # default: b2
+# B2_BRIDGE_HOME=                      # default: b2's own folder
 # B2_BRIDGE_NAME=Ouroboros             # default: Ouroboros
+# B2_BRIDGE_OWNER_MARK=👑              # default: 👑
+# B2_BRIDGE_LANGUAGE=fr                # default: fr
 ```
 
 A value saved in the settings wins over the environment.
@@ -107,19 +122,22 @@ A value saved in the settings wins over the environment.
   wait (`b2_events`, `wait_ms`). It keeps the number of the last event it handled
   (`cursor.json` in the skill's state folder). After a restart it loses nothing and
   repeats nothing. At the very first start it skips the history the node kept.
-- A message of the owner goes to the host's `POST /chat/inject`, with the transport
+- A message of an owner goes to the host's `POST /chat/inject`, with the transport
   `{"kind": "b2", "conversation_id": <fingerprint>}` and the b2 message id. If the host
   does not take it now, the same message is sent again later; the host joins a repeated
   delivery to the first one.
 - A subscriber of `chat.outbound` sends the answers of that conversation back with
   `b2_private`, in pieces of 2,000 characters at most. Progress notes and helper cards
   stay in the window.
-- A message of a listed correspondent or group goes to the host's `POST /presence/turn`
+- A message of a correspondent or of a joined group goes to the host's `POST /presence/turn`
   as an event of the b2 place (account: the node's fingerprint; conversation: the
   fingerprint, or the channel id). In a group the author is the B2 contact or the
   identity key that b2 verified, else the peer id (then marked not authenticated).
+- Invitations: `tools/invite.py` keeps the manifests (`manifests.json`); each invitation
+  is a manifest with a fresh code, and `people.json` keeps only the code's SHA-256, with
+  the owners, correspondents and groups.
 - The tool `b2_reply` writes with `b2_private` or `b2_send`. It checks the conversation
-  is listed and never writes to the owner. Where the host runs tools in another process,
+  is a correspondent's or a joined group's, and never writes to an owner. Where the host runs tools in another process,
   the tool opens its own short `b2 mcp --allow-send` for the send.
 
 ## Develop

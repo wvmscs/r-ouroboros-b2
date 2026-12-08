@@ -1,0 +1,180 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The owners' commands to the bridge, as in ouroboros-rs (docs/B2.md, sections 6 and 7).
+They are written in private to the node and run by the bridge, never by the model. Their
+answers are in `texts/<language>.json`, read at each answer: change a word there, nothing
+else. This module is pure: the plugin does the b2 calls."""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import shlex
+import time
+from typing import Any
+
+from .bridge import normalise_fingerprint
+from .people import CORRESPONDENT, OWNER, People
+
+TEXTS_DIR = pathlib.Path(__file__).resolve().parent.parent / "texts"
+# French names first, as in ouroboros-rs, with their English aliases. Other "/" commands
+# (/status, /panic…) go to Ouroboros.
+COMMANDS = {
+    "proprietaire": "owner",
+    "owner": "owner",
+    "inviter": "invite",
+    "invite": "invite",
+    "invitations": "invitations",
+    "revoquer": "revoke",
+    "revoke": "revoke",
+    "proprietaires": "owners",
+    "owners": "owners",
+    "correspondants": "correspondents",
+    "correspondents": "correspondents",
+    "retirer": "remove",
+    "remove": "remove",
+    "aide": "help",
+    "joindre": "join",
+    "join": "join",
+    "groupes": "groups",
+    "groups": "groups",
+    "quitter": "leave",
+    "leave": "leave",
+}
+SERVER_LINK = "nodusretis://server"
+CHANNEL_LINK = "nodusretis://channel"
+
+
+def texts(language: str) -> dict[str, str]:
+    """The answers in `language` (fr or en), English for a missing key."""
+
+    def read(name: str) -> dict[str, str]:
+        try:
+            value = json.loads((TEXTS_DIR / f"{name}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    return {**read("en"), **read(language)}
+
+
+def say(words: dict[str, str], key: str, **values: Any) -> str:
+    try:
+        return words.get(key, key).format(**values)
+    except (KeyError, IndexError, ValueError):
+        return words.get(key, key)
+
+
+def parse(text: str) -> tuple[str, str] | None:
+    """(command, the rest) when `text` is a command of the bridge; a server link alone is
+    `/joindre <link>`. None for anything else (it goes to Ouroboros)."""
+    body = str(text or "").strip()
+    if body.lower().startswith(SERVER_LINK) and len(body.split()) == 1:
+        return "join", body
+    if not body.startswith("/"):
+        return None
+    word, _, rest = body[1:].partition(" ")
+    command = COMMANDS.get(word.strip().lower())
+    return (command, rest.strip()) if command else None
+
+
+def words_of(rest: str) -> list[str]:
+    try:
+        return shlex.split(rest)
+    except ValueError:
+        return rest.split()
+
+
+def day(seconds: Any) -> str:
+    try:
+        return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(int(seconds)))
+    except (TypeError, ValueError, OverflowError):
+        return "?"
+
+
+def invitations(people: People, words: dict[str, str], now: int) -> str:
+    if not people.invitations:
+        return say(words, "invitations_empty")
+    lines = []
+    for item in people.invitations[-30:]:
+        if item.get("used_by"):
+            state = say(words, "state_used", by=item["used_by"], at=day(item.get("used_at")))
+        elif item.get("revoked"):
+            state = say(words, "state_revoked")
+        elif int(item.get("expires") or 0) < now:
+            state = say(words, "state_expired")
+        else:
+            state = say(words, "state_open", expires=day(item.get("expires")))
+        kind = say(words, "kind_owner" if item.get("kind") == OWNER else "kind_correspondent")
+        lines.append(
+            say(
+                words,
+                "invitation_line",
+                n=item.get("n"),
+                kind=kind,
+                note=item.get("note") or "-",
+                created=day(item.get("created")),
+                state=state,
+            )
+        )
+    return "\n".join(lines)
+
+
+def owners(people: People, settings_owners: frozenset[str], words: dict[str, str]) -> str:
+    lines = [say(words, "owners_header")]
+    lines += [say(words, "owner_line", fp=fp, how=say(words, "how_settings")) for fp in sorted(settings_owners)]
+    lines += [
+        say(words, "owner_line", fp=o["fp"], how=say(words, "how_invitation", n=o.get("invitation", "?")))
+        for o in people.owners
+        if o.get("fp") not in settings_owners
+    ]
+    return "\n".join(lines)
+
+
+def correspondents(people: People, words: dict[str, str]) -> str:
+    if not people.correspondents:
+        return say(words, "correspondents_empty")
+    return "\n".join(
+        [say(words, "correspondents_header")]
+        + [
+            say(words, "correspondent_line", fp=c["fp"], note=c.get("note") or "-", since=day(c.get("since")))
+            for c in people.correspondents
+        ]
+    )
+
+
+def remove(people: People, settings_owners: frozenset[str], rest: str, words: dict[str, str]) -> tuple[str, bool]:
+    """The answer, and whether `people` changed."""
+    fingerprint = normalise_fingerprint(rest)
+    if not fingerprint:
+        return say(words, "usage_remove"), False
+    if fingerprint in settings_owners:
+        return say(words, "settings_owner", fp=fingerprint), False
+    # The last owner stays: settings owners count too.
+    result = people.remove(fingerprint, keep_one_owner=not settings_owners)
+    if result == OWNER:
+        return say(words, "removed_owner", fp=fingerprint), True
+    if result == CORRESPONDENT:
+        return say(words, "removed_correspondent", fp=fingerprint), True
+    if result == "last-owner":
+        return say(words, "last_owner", fp=fingerprint), False
+    return say(words, "not_found"), False
+
+
+def groups(people: People, words: dict[str, str]) -> str:
+    if not people.groups:
+        return say(words, "groups_empty")
+    return "\n".join(
+        [say(words, "groups_header")] + [say(words, "group_line", name=g.get("name"), id=g.get("id")) for g in people.groups]
+    )
+
+
+def channel_of(word: str) -> str:
+    """The channel id b2 uses: `#name` in lower case, `geo:<hash>` (also written `#geo:`)."""
+    text = word.strip()
+    lowered = text.lower()
+    if lowered.startswith("#geo:"):
+        return lowered[1:]
+    if lowered.startswith(("#", "geo:")):
+        return lowered
+    return text

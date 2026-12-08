@@ -24,9 +24,10 @@ from typing import Any
 
 import httpx
 
-from .lib import bridge, presence
+from .lib import bridge, commands, presence
 from .lib.mcp_client import B2Error, B2ToolError, McpClient, image_of
-from .lib.store import Settings, SettingsError, add_group, load_cursor, load_settings, save_cursor, save_settings
+from .lib.people import CORRESPONDENT, OWNER, People, invitation_link, invitation_text, load_manifests
+from .lib.store import Settings, SettingsError, load_cursor, load_settings, save_cursor, save_settings
 
 # Longest wait asked of b2_events: under the call's own limit.
 EVENTS_WAIT_MS = 45_000
@@ -72,6 +73,10 @@ class Runtime:
         self.ready = asyncio.Event()
         self.state = "starting"
         self.ignored_private = 0
+        # Last log line per refused peer (one per hour), and what owners asked of servers.
+        self.refused_logged: dict[str, float] = {}
+        self.server_requests: dict[str, str] = {}
+        self.links_answered: set[str] = set()
         self.closed = False
         # The event being handled, and how many times the host did not take it.
         self.handling: int | None = None
@@ -82,6 +87,18 @@ class Runtime:
 
     def settings(self) -> Settings:
         return load_settings(self.state_dir)
+
+    def people(self) -> People:
+        return People.load(self.state_dir)
+
+    def owners(self, settings: Settings | None = None, people: People | None = None) -> frozenset[str]:
+        """The owners: those of the settings, and those bound by invitation."""
+        settings = settings or self.settings()
+        return settings.owners | (people or self.people()).owner_set()
+
+    def admission(self, people: People | None = None) -> presence.Admission:
+        people = people or self.people()
+        return presence.Admission(correspondents=people.correspondent_set(), groups=people.group_set())
 
     # --- b2 mcp ---------------------------------------------------------------------
 
@@ -98,12 +115,6 @@ class Runtime:
         client = await McpClient.start(settings.command, settings.home)
         self.client, self.client_key = client, key
         self.node = presence.node_of(await client.call("b2_status", {}))
-        for group in sorted(settings.groups):
-            if group.startswith(("#", "geo:")):  # plain channels: the node joins them; servers join by link
-                try:
-                    await client.call("b2_join", {"channel": group})
-                except B2ToolError:
-                    self.api.log("warning", "b2 bridge: a listed channel could not be joined.")
         self.ready.set()
         return client
 
@@ -141,16 +152,19 @@ class Runtime:
 
     # --- inbound --------------------------------------------------------------------
 
-    async def handle(self, client: McpClient, event: dict[str, Any], owners: frozenset[str]) -> None:
+    async def handle(self, client: McpClient, event: dict[str, Any]) -> None:
+        settings = self.settings()
+        people = self.people()
+        owners = self.owners(settings, people)
+        if await self.dialogue(event, settings, people, owners):
+            return
         message = bridge.owner_message(event, owners)
         if message is not None:
-            line = bridge.dialog(message.text)
-            if line is None:
-                await self.inject(bridge.inject_payload(message))
+            command = commands.parse(message.text)
+            if command is not None:
+                await self.command(client, message.fingerprint, *command)
                 return
-            answer = bridge.dialog_answer(line, self.settings().name, int(time.time() * 1000), message.written_ms)
-            if answer:
-                await self.send(message.fingerprint, answer)
+            await self.inject(bridge.inject_payload(message))
             return
         file = bridge.owner_file(event, owners)
         if file is not None:
@@ -166,33 +180,216 @@ class Runtime:
             if image is not None:
                 await self.inject(bridge.inject_image_payload(file, image["mime"], image["data"]))
             return
-        invitation = bridge.owner_server_invitation(event, owners)
-        if invitation is not None:
-            await self.join_server(client, *invitation)
+        kind = event.get("event")
+        if kind == "server_invitation":
+            invitation = bridge.owner_server_invitation(event, owners)
+            if invitation is not None:
+                await self.join_server(client, invitation[1], bridge.normalise_fingerprint(event.get("from")), invitation[0])
             return
-        if event.get("event") == "server_join_refused":
-            self.api.log("warning", f"b2 bridge: a server refused the node ({event.get('reason') or 'refused'}).")
+        if kind in ("server_join_refused", "server_left"):
+            await self.server_gone(event)
             return
-        settings = self.settings()
         if self.node is not None:
-            place_event = presence.place_event(event, self.node, owners, settings.admission)
+            place_event = presence.place_event(event, self.node, owners, self.admission(people))
             if place_event is not None:
                 await self.submit_turn(place_event)
                 return
-        if bridge.is_private_from_other(event, owners):
-            self.ignored_private += 1
-            self.api.log("info", "b2 bridge: a private message from someone not listed was not read.")
+        if bridge.is_private_from_other(event, owners) and not self.is_correspondent_event(event, people):
+            await self.refuse(client, event)
 
-    async def join_server(self, client: McpClient, server: str, link: str) -> None:
-        """The owner sent the node a server's invitation: it joins, and the server is listed."""
+    def is_correspondent_event(self, event: dict[str, Any], people: People) -> bool:
+        kind, peer = presence.conversation_of(event)
+        return kind == "private" and peer in people.correspondent_set()
+
+    # --- invitations and dialogue (b2-dialog/1) -------------------------------------
+
+    async def dialogue(self, event: dict[str, Any], settings: Settings, people: People, owners: frozenset[str]) -> bool:
+        """A dialogue line in private (an app's hello, a ping): answered here, never given to
+        Ouroboros. True when the event was one."""
+        if event.get("event") != "message" or event.get("outgoing") is True:
+            return False
+        kind, peer = presence.conversation_of(event)
+        line = bridge.dialog(str(event.get("text") or "")) if kind == "private" and peer else None
+        if line is None:
+            return False
+        if line.get("kind") == "hello":
+            role = OWNER if peer in owners else CORRESPONDENT if peer in people.correspondent_set() else ""
+            code = str(line.get("code") or "").strip()
+            if not role and code:
+                role = people.accept(peer, code, int(time.time()))
+                if role:
+                    people.save(self.state_dir)
+                    self.api.log("info", f"b2 bridge: an invitation was used ({role}).")
+            if role:
+                name = f"{settings.name} {settings.owner_mark}".strip() if role == OWNER else settings.name
+                await self.send(peer, bridge.dialog_answer({"kind": "hello"}, name, 0, None))
+            return True  # an unknown or used code gets no answer
+        if peer in owners:
+            written = event.get("timestamp_ms") if isinstance(event.get("timestamp_ms"), int) else None
+            answer = bridge.dialog_answer(line, settings.name, int(time.time() * 1000), written)
+            if answer:
+                await self.send(peer, answer)
+        return True
+
+    async def refuse(self, client: McpClient, event: dict[str, Any]) -> None:
+        """Someone neither owner nor correspondent: b2's refusal (code 1, takes no new
+        correspondents). The model is not called; the node forgets the conversation."""
+        _, peer = presence.conversation_of(event)
+        self.ignored_private += 1
         try:
-            await client.call("b2_server_join", {"link": link})
+            await client.call("b2_refuse", {"peer": peer, "code": 1})
+        except B2ToolError:
+            pass
+        now = time.monotonic()
+        if now - self.refused_logged.get(peer, -3600.0) >= 3600:
+            self.refused_logged[peer] = now
+            self.api.log("info", f"b2 bridge: refused someone not invited ({peer[:8]}…).")
+
+    # --- owners' commands -----------------------------------------------------------
+
+    async def command(self, client: McpClient, owner: str, name: str, rest: str) -> None:
+        settings = self.settings()
+        words = commands.texts(settings.language)
+        people = self.people()
+        now = int(time.time())
+        answer = ""
+        if name == "help":
+            answer = commands.say(words, "help")
+        elif name in ("owner", "invite"):
+            kind = OWNER if name == "owner" else CORRESPONDENT
+            signed = load_manifests(self.state_dir).get(kind)
+            if not isinstance(signed, dict):
+                answer = commands.say(words, "no_manifest")
+            else:
+                note = " ".join(commands.words_of(rest)) if kind == CORRESPONDENT else ""
+                number, code = people.invite(kind, note, now)
+                people.save(self.state_dir)
+                text = invitation_text(signed, code)
+                key = "invite_owner" if kind == OWNER else "invite_correspondent"
+                answer = commands.say(words, key, n=number, note=note or "-", text=text, link=invitation_link(text))
+                if kind == CORRESPONDENT:
+                    answer += "\n\n" + commands.say(words, "place_hint")
+        elif name == "invitations":
+            answer = commands.invitations(people, words, now)
+        elif name == "revoke":
+            try:
+                number = int(rest.strip().lstrip("#n°"))
+            except ValueError:
+                answer = commands.say(words, "usage_revoke")
+            else:
+                done = people.revoke(number)
+                if done:
+                    people.save(self.state_dir)
+                answer = commands.say(words, "revoked" if done else "not_revoked", n=number)
+        elif name == "owners":
+            answer = commands.owners(people, settings.owners, words)
+        elif name == "correspondents":
+            answer = commands.correspondents(people, words)
+        elif name == "remove":
+            answer, changed = commands.remove(people, settings.owners, rest, words)
+            if changed:
+                people.save(self.state_dir)
+        elif name == "groups":
+            answer = commands.groups(people, words)
+        elif name == "join":
+            answer = await self.join(client, owner, rest, words)
+        elif name == "leave":
+            answer = await self.leave(client, rest, words)
+        if answer:
+            await self.send(owner, answer)
+
+    async def join(self, client: McpClient, owner: str, rest: str, words: dict[str, str]) -> str:
+        parts = commands.words_of(rest)
+        if not parts:
+            return commands.say(words, "usage_join")
+        target = parts[0]
+        if target.lower().startswith(commands.SERVER_LINK):
+            return await self.join_server(client, target, owner)
+        channel = commands.channel_of(target)
+        arguments = {"channel": channel}
+        if len(parts) > 1 and not target.lower().startswith(commands.CHANNEL_LINK):
+            arguments["password"] = " ".join(parts[1:])
+        try:
+            result = await client.call("b2_join", arguments)
+        except B2ToolError as exc:
+            return commands.say(words, "join_failed", reason=str(exc)[:200])
+        joined = result.get("channel") if isinstance(result, dict) and isinstance(result.get("channel"), str) else channel
+        people = self.people()
+        people.add_group(commands.channel_of(joined), joined, int(time.time()))
+        people.save(self.state_dir)
+        return commands.say(words, "joined_channel", name=joined) + "\n\n" + commands.say(words, "place_hint")
+
+    async def join_server(self, client: McpClient, link: str, owner: str, server: str = "") -> str:
+        """Enters a server by its link: pasted alone, after `/joindre`, or an owner's invitation
+        from the app (`server_invitation`, which also follows a link pasted in private). The
+        owner gets one answer per link. Returns "" (the answer is sent here)."""
+        words = commands.texts(self.settings().language)
+        silent = link in self.links_answered
+        already = False
+        try:
+            result = await client.call("b2_server_join", {"link": link})
         except B2ToolError as exc:
             if "already" not in str(exc).lower():
-                self.api.log("warning", "b2 bridge: the node could not join a server the owner sent.")
-                return
-        add_group(self.state_dir, f"srv:{server}")
-        self.api.log("info", "b2 bridge: the node joined a server the owner sent; it is now listed.")
+                if not silent:
+                    self.links_answered.add(link)
+                    await self.send(owner, commands.say(words, "join_failed", reason=str(exc)[:200]))
+                return ""
+            already, result = True, {}
+        if isinstance(result, dict):
+            server = str(result.get("server") or result.get("id") or server)
+            name = str(result.get("name") or "")
+        else:
+            name = ""
+        if server:
+            people = self.people()
+            people.add_group(f"srv:{server}", name, int(time.time()))
+            people.save(self.state_dir)
+            self.server_requests[server] = owner
+        if not silent and owner:
+            self.links_answered.add(link)
+            key = "already_in_server" if already else "joining_server"
+            await self.send(
+                owner, commands.say(words, key, name=name or server or "…") + "\n\n" + commands.say(words, "place_hint")
+            )
+        return ""
+
+    async def server_gone(self, event: dict[str, Any]) -> None:
+        server = str(event.get("server") or "")
+        people = self.people()
+        group = people.find_group(f"srv:{server}")
+        if group is None:
+            return
+        people.remove_group(group["id"])
+        people.save(self.state_dir)
+        owner = self.server_requests.pop(server, "")
+        if owner:
+            words = commands.texts(self.settings().language)
+            if event.get("event") == "server_join_refused":
+                text = commands.say(words, "server_refused", name=group.get("name"), reason=event.get("reason") or "refused")
+            else:
+                text = commands.say(words, "server_left", name=group.get("name"))
+            await self.send(owner, text)
+        self.api.log("warning", f"b2 bridge: the node is out of a server ({event.get('event')}).")
+
+    async def leave(self, client: McpClient, rest: str, words: dict[str, str]) -> str:
+        word = rest.strip().strip('"')
+        if not word:
+            return commands.say(words, "usage_leave")
+        people = self.people()
+        group = people.find_group(word) or people.find_group(commands.channel_of(word)) or people.find_group(f"srv:{word}")
+        if group is None:
+            return commands.say(words, "leave_unknown")
+        group_id = str(group["id"])
+        try:
+            if group_id.startswith("srv:") and "/" not in group_id:
+                await client.call("b2_server_leave", {"server": group_id[4:]})
+            else:
+                await client.call("b2_leave", {"channel": group_id})
+        except B2ToolError as exc:
+            return commands.say(words, "join_failed", reason=str(exc)[:200])
+        people.remove_group(group_id)
+        people.save(self.state_dir)
+        return commands.say(words, "left", name=group.get("name"))
 
     # --- the b2 place (Presence) ----------------------------------------------------
 
@@ -249,7 +446,8 @@ class Runtime:
         target = conversation_id.strip()
         kind = "private" if bridge.normalise_fingerprint(target) else "channel"
         target = bridge.normalise_fingerprint(target) or (target.lower() if target.startswith("#") else target)
-        if target in settings.owners or not settings.admission.admits(kind, target):
+        people = self.people()
+        if target in self.owners(settings, people) or not self.admission(people).admits(kind, target):
             return {"ok": False, "error": "This conversation is not a listed correspondent or group of the b2 place."}
         try:
             tool, arguments = presence.send_arguments(target, text)
@@ -278,8 +476,6 @@ class Runtime:
         """The tool in a process without the poller (the host runs tools in a worker): its own
         short b2 mcp, closed after the send. It reads no events."""
         settings = self.settings()
-        if not settings.ready:
-            return {"ok": False, "error": "The b2 bridge has no settings yet."}
         try:
             client = await McpClient.start(settings.command, settings.home)
         except (B2Error, OSError) as exc:
@@ -344,7 +540,7 @@ class Runtime:
                 self.api.log("warning", "b2 bridge: some events of the node were lost (node restarted or journal full).")
             else:
                 self.handling = bridge.event_seq(event)
-                await self.handle(client, event, settings.owners)  # HostNotReady: the position stays here
+                await self.handle(client, event)  # HostNotReady: the position stays here
                 self.refusals = 0
             self.advance(bridge.event_seq(event))
 
@@ -353,10 +549,6 @@ class Runtime:
         self.loop = asyncio.get_running_loop()
         while not self.closed:
             settings = self.settings()
-            if not settings.ready:
-                self.state = "waiting for settings"
-                await asyncio.sleep(IDLE_SEC)
-                continue
             try:
                 await self.poll_once(settings)
             except HostNotReady as exc:
@@ -395,7 +587,7 @@ class Runtime:
                     await asyncio.sleep(2.0 * attempt)
 
     async def on_outbound(self, event: dict[str, Any]) -> None:
-        to = bridge.outbound_target(event, self.settings().owners)
+        to = bridge.outbound_target(event, self.owners())
         if not to:
             return
         text = bridge.outbound_text(event)
@@ -419,12 +611,8 @@ def _settings_route(runtime: Runtime):
             saved = save_settings(runtime.state_dir, data)
         except SettingsError as exc:
             return JSONResponse({"ok": False, "message": str(exc)}, status_code=400)
-        message = (
-            "Saved. The bridge uses them within 15 seconds."
-            if saved.ready
-            else "Saved. The bridge waits for the owner's fingerprints."
-        )
-        return JSONResponse({"ok": True, "message": message})
+        del saved
+        return JSONResponse({"ok": True, "message": "Saved. The bridge uses them within 15 seconds."})
 
     return handle
 
@@ -472,9 +660,10 @@ def register(api) -> None:
                     "type": "markdown",
                     "text": (
                         "Talk with Ouroboros in private messages of b2. The b2 node (`b2 run`) must run on this "
-                        "computer, under the same account. Only the owner's fingerprints below give orders. "
-                        "The correspondents and groups listed below reach Ouroboros through the b2 place "
-                        "(Places); nobody else is read."
+                        "computer, under the same account. Owners are bound by invitation (`tools/invite.py`, "
+                        "then `/proprietaire`) or listed below. Owners invite correspondents (`/inviter`) and "
+                        "bring the node into groups (`/joindre`), in private; send `/aide` for the list. "
+                        "Correspondents and groups reach Ouroboros through the b2 place (Places)."
                     ),
                 },
                 {
@@ -499,27 +688,10 @@ def register(api) -> None:
                     "fields": [
                         {
                             "name": "owners",
-                            "label": "Owner's b2 fingerprints",
+                            "label": "Owners set by hand (b2 fingerprints)",
                             "type": "textarea",
                             "placeholder": "64 hexadecimal characters, one per device",
-                            "help": "The fingerprint of each of your b2 devices (phone, computer), separated by spaces "
-                            "or lines. Required.",
-                        },
-                        {
-                            "name": "correspondents",
-                            "label": "Correspondents heard (b2 place)",
-                            "type": "textarea",
-                            "placeholder": "64 hexadecimal characters each",
-                            "help": "The b2 fingerprints of the people Ouroboros may talk with, besides you. They "
-                            "give no orders. Empty: nobody.",
-                        },
-                        {
-                            "name": "groups",
-                            "label": "Groups heard (b2 place)",
-                            "type": "textarea",
-                            "placeholder": "srv:<server>, srv:<server>/<channel>, #name or geo:<hash>",
-                            "help": "The groups Ouroboros reads. What is said there is never an order. A server "
-                            "link you send in private is added here. Empty: none.",
+                            "help": "Besides the owners bound by invitation. Separated by spaces or lines. Default: none.",
                         },
                         {
                             "name": "command",
@@ -540,6 +712,20 @@ def register(api) -> None:
                             "type": "text",
                             "default": "Ouroboros",
                             "help": "Default: Ouroboros. The name in the node's invitation and its welcome.",
+                        },
+                        {
+                            "name": "owner_mark",
+                            "label": "Owner mark",
+                            "type": "text",
+                            "default": "👑",
+                            "help": "Default: 👑. After the name in an owner's welcome. Empty: none.",
+                        },
+                        {
+                            "name": "language",
+                            "label": "Language of the bridge's answers",
+                            "type": "text",
+                            "default": "fr",
+                            "help": "Default: fr. fr or en: the answers of /inviter, /groupes…",
                         },
                     ],
                     "submit_label": "Save",

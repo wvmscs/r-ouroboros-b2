@@ -60,12 +60,6 @@ def test_the_event_names_the_author_and_the_facts():
     assert contact["actor"]["platform_actor_id"] == "78" * 32
 
 
-def test_groups_are_read_and_checked():
-    assert presence.parse_groups("srv:s1  #Club,geo:u0") == frozenset({"srv:s1", "#club", "geo:u0"})
-    with pytest.raises(ValueError):
-        presence.parse_groups("club")
-
-
 def test_send_arguments_choose_private_or_channel():
     assert presence.send_arguments(FRIEND, "x") == ("b2_private", {"to": FRIEND, "text": "x"})
     assert presence.send_arguments("srv:s1/c", "x") == ("b2_send", {"channel": "srv:s1/c", "text": "x"})

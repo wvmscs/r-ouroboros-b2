@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from b2_bridge import plugin
-from b2_bridge.lib import store
+from b2_bridge.lib import people, store
 
 OWNER = "ab" * 32
 OTHER = "cd" * 32
@@ -142,11 +142,15 @@ def node(tmp_path, monkeypatch):
 
     def sent_lines():
         lines = [json.loads(line) for line in sent.read_text().splitlines()] if sent.exists() else []
-        return [line for line in lines if "join" not in line and "server_join" not in line]
+        return [line for line in lines if "to" in line or "channel" in line]
 
     def joins():
         lines = [json.loads(line) for line in sent.read_text().splitlines()] if sent.exists() else []
-        return [line for line in lines if "join" in line or "server_join" in line]
+        return [line for line in lines if "join" in line or "server_join" in line or "leave" in line or "server_leave" in line]
+
+    def refused():
+        lines = [json.loads(line) for line in sent.read_text().splitlines()] if sent.exists() else []
+        return [line["refuse"] for line in lines if "refuse" in line]
 
     yield type(
         "Node",
@@ -157,6 +161,7 @@ def node(tmp_path, monkeypatch):
             "append": staticmethod(append),
             "sent": staticmethod(sent_lines),
             "joins": staticmethod(joins),
+            "refused": staticmethod(refused),
         },
     )
     host.server.shutdown()
@@ -252,7 +257,7 @@ def test_settings_refuse_a_wrong_fingerprint(tmp_path):
     with pytest.raises(store.SettingsError):
         store.save_settings(tmp_path, {"owners": "william"})
     saved = store.save_settings(tmp_path, {"owners": "", "command": ""})
-    assert not saved.ready and saved.command == "b2"
+    assert saved.command == "b2" and saved.language == "fr" and saved.owner_mark == "👑"
 
 
 def test_a_message_always_refused_is_left_aside(node, monkeypatch):
@@ -276,7 +281,7 @@ def test_the_invitations_hello_gets_a_welcome(node):
         node.append(message(1, OWNER, 'b2-dialog/1 {"kind":"hello","code":"ABC"}'))
         api, task = start(node)
         await until(lambda: len(node.sent()) == 1)
-        assert node.sent()[0]["text"] == 'b2-dialog/1 {"kind":"welcome","service":"Ouroboros"}'
+        assert node.sent()[0]["text"] == 'b2-dialog/1 {"kind":"welcome","service":"Ouroboros 👑"}'
         assert node.host.injected == []
         await stop(api, task)
 
@@ -287,11 +292,19 @@ FRIEND = "fe" * 32
 SERVER_CHANNEL = "srv:s1/c1"
 
 
+def bind(state, correspondents=(), groups=()):
+    """Correspondents and groups as invitations and /joindre would have left them."""
+    known = people.People.load(state)
+    for fp in correspondents:
+        known.correspondents.append({"fp": fp, "note": "test", "since": 0})
+    for group in groups:
+        known.add_group(group, "", 0)
+    known.save(state)
+
+
 def test_listed_correspondents_and_groups_reach_the_place_others_do_not(node):
     async def run():
-        settings = store.load_settings(node.state).form()
-        settings.update(correspondents=FRIEND, groups="#Club srv:s1")
-        store.save_settings(node.state, settings)
+        bind(node.state, [FRIEND], ["#club", "srv:s1"])
         store.save_cursor(node.state, 0)
         node.append(
             message(1, FRIEND, "salut"),
@@ -302,7 +315,6 @@ def test_listed_correspondents_and_groups_reach_the_place_others_do_not(node):
         )
         api, task = start(node)
         await until(lambda: store.load_cursor(node.state) == 5)
-        assert {"join": "#club"} in node.joins()
         turns = [t["event"] for t in node.host.turns]
         assert [t["conversation_id"] for t in turns] == [FRIEND, SERVER_CHANNEL, "#club"]
         assert all(t["continuation_version"] == 2 for t in node.host.turns)
@@ -310,7 +322,8 @@ def test_listed_correspondents_and_groups_reach_the_place_others_do_not(node):
         assert turns[1]["facts"] == ["any_message", "mention"] and turns[1]["actor"]["authenticated"]
         assert turns[2]["actor"]["platform_actor_id"] == "0099" and not turns[2]["actor"]["authenticated"]
         assert node.host.injected == []
-        assert sum("not listed was not read" in m for _, m in api.logs) == 1
+        assert node.refused() == [OTHER]
+        assert sum("refused someone not invited" in m for _, m in api.logs) == 1
         assert not any("salut" in m or "inconnu" in m for _, m in api.logs)
         await stop(api, task)
 
@@ -319,9 +332,7 @@ def test_listed_correspondents_and_groups_reach_the_place_others_do_not(node):
 
 def test_the_tool_answers_only_listed_conversations(node):
     async def run():
-        settings = store.load_settings(node.state).form()
-        settings.update(groups="srv:s1")
-        store.save_settings(node.state, settings)
+        bind(node.state, groups=["srv:s1"])
         api, task = start(node)
         reply = api.tools["b2_reply"]
         for _ in range(100):  # the bridge starts b2 mcp first
@@ -355,7 +366,8 @@ def test_a_server_the_owner_sends_is_joined_and_listed(node):
         api, task = start(node)
         await until(lambda: store.load_cursor(node.state) == 2)
         assert node.joins() == [{"server_join": "b2://x"}]
-        assert store.load_settings(node.state).groups == frozenset({"srv:s9"})
+        assert people.People.load(node.state).group_set() == frozenset({"srv:s9"})
+        assert "s9" in node.sent()[-1]["text"] and node.sent()[-1]["to"] == OWNER
         await stop(api, task)
 
     asyncio.run(run())
@@ -363,9 +375,7 @@ def test_a_server_the_owner_sends_is_joined_and_listed(node):
 
 def test_a_place_event_the_host_cannot_take_now_is_sent_again(node):
     async def run():
-        settings = store.load_settings(node.state).form()
-        settings.update(correspondents=FRIEND)
-        store.save_settings(node.state, settings)
+        bind(node.state, [FRIEND])
         node.host.turn_status[:] = [429, 202]
         store.save_cursor(node.state, 0)
         node.append(message(1, FRIEND, "encore"))
@@ -378,12 +388,104 @@ def test_a_place_event_the_host_cannot_take_now_is_sent_again(node):
 
 def test_the_tool_sends_alone_where_the_poller_does_not_run(node):
     """The host runs tools in a worker process: there the tool starts its own b2 mcp."""
-    settings = store.load_settings(node.state).form()
-    settings.update(correspondents=FRIEND)
-    store.save_settings(node.state, settings)
+    bind(node.state, [FRIEND])
     api = Api(node.state)
     plugin.register(api)  # no poller started in this "process"
     answer = json.loads(api.tools["b2_reply"](None, conversation_id=FRIEND.upper(), text="salut", account_id="12" * 32))
     assert answer["ok"] and node.sent() == [{"to": FRIEND, "text": "salut"}]
     wrong = json.loads(api.tools["b2_reply"](None, conversation_id=FRIEND, text="non", account_id=OTHER))
     assert not wrong["ok"]
+
+
+SIGNED = {"manifest": {"name": "Ouroboros", "relays": ["wss://relay.example"]}, "sig": "ab"}
+
+
+def code_of(answer):
+    """The code inside the invitation an answer carries."""
+    text = next(word for word in answer.split() if word.startswith(people.INVITE_PREFIX))
+    body = text[len(people.INVITE_PREFIX) :]
+    import base64
+
+    value = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    assert value["manifest"] == SIGNED["manifest"] and value["sig"] == SIGNED["sig"]
+    return value["code"]
+
+
+def hello(seq, peer, code):
+    return message(seq, peer, "b2-dialog/1 " + json.dumps({"kind": "hello", "code": code}))
+
+
+def test_an_invited_correspondent_talks_and_can_be_removed(node):
+    async def run():
+        people.save_manifests(node.state, {"owner": SIGNED, "correspondent": SIGNED})
+        store.save_cursor(node.state, 0)
+        node.append(message(1, OWNER, '/inviter "Alice"'))
+        api, task = start(node)
+        await until(lambda: len(node.sent()) == 1)
+        answer = node.sent()[0]
+        assert answer["to"] == OWNER and "Alice" in answer["text"] and "nodusretis://invite/1/" in answer["text"]
+        code = code_of(answer["text"])
+        node.append(hello(2, FRIEND, "wrong"), hello(3, FRIEND, code))
+        await until(lambda: len(node.sent()) == 2)
+        assert node.sent()[1] == {"to": FRIEND, "text": 'b2-dialog/1 {"kind":"welcome","service":"Ouroboros"}'}
+        node.append(message(4, FRIEND, "bonjour"), message(5, OWNER, "/correspondants"))
+        await until(lambda: len(node.host.turns) == 1 and len(node.sent()) == 3)
+        assert FRIEND in node.sent()[2]["text"] and "Alice" in node.sent()[2]["text"]
+        node.append(hello(6, OTHER, code))  # a used code: no answer
+        node.append(message(7, OWNER, f"/retirer {FRIEND}"), message(8, FRIEND, "encore"))
+        await until(lambda: store.load_cursor(node.state) == 8)
+        assert "n'est plus correspondant" in node.sent()[-1]["text"]
+        assert node.refused() == [FRIEND] and len(node.host.turns) == 1
+        assert node.host.injected == []  # commands never reach Ouroboros
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
+def test_an_owner_invitation_binds_an_owner(node):
+    async def run():
+        known = people.People.load(node.state)
+        number, code = known.invite(people.OWNER, "", int(__import__("time").time()))
+        known.save(node.state)
+        store.save_cursor(node.state, 0)
+        node.append(hello(1, OTHER, code), message(2, OTHER, "Bonjour, je suis propriétaire"))
+        api, task = start(node)
+        await until(lambda: len(node.host.injected) == 1)
+        assert node.sent()[0] == {"to": OTHER, "text": 'b2-dialog/1 {"kind":"welcome","service":"Ouroboros 👑"}'}
+        assert OTHER in people.People.load(node.state).owner_set()
+        node.append(message(3, OWNER, "/proprietaires"), message(4, OWNER, "/invitations"))
+        await until(lambda: len(node.sent()) == 3)
+        assert OTHER in node.sent()[1]["text"] and f"n°{number}" in node.sent()[2]["text"]
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
+def test_without_a_manifest_the_owner_is_told_what_to_do(node):
+    async def run():
+        store.save_cursor(node.state, 0)
+        node.append(message(1, OWNER, "/inviter Bob"), message(2, OWNER, "/aide"), message(3, OWNER, "/status"))
+        api, task = start(node)
+        await until(lambda: len(node.sent()) == 2 and len(node.host.injected) == 1)
+        assert "tools/invite.py" in node.sent()[0]["text"] and "/joindre" in node.sent()[1]["text"]
+        assert node.host.injected[0]["text"] == "/status"  # Ouroboros's own commands go on
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
+def test_the_owner_joins_lists_and_leaves_channels(node):
+    async def run():
+        store.save_cursor(node.state, 0)
+        node.append(message(1, OWNER, "/joindre #Club secret"), message(2, OWNER, "/groupes"))
+        api, task = start(node)
+        await until(lambda: len(node.sent()) == 2)
+        assert node.joins()[0] == {"join": "#club"}
+        assert people.People.load(node.state).group_set() == frozenset({"#club"})
+        assert "#club" in node.sent()[1]["text"]
+        node.append(message(3, OWNER, "/quitter #club"))
+        await until(lambda: len(node.sent()) == 3)
+        assert node.joins()[-1] == {"leave": "#club"} and not people.People.load(node.state).groups
+        await stop(api, task)
+
+    asyncio.run(run())
