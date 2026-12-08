@@ -540,3 +540,18 @@ def test_an_order_for_a_public_channel_joins_it_first(node):
         await stop(api, task)
 
     asyncio.run(run())
+
+
+def test_owners_are_told_once_when_the_place_is_not_open(node):
+    async def run():
+        bind(node.state, [FRIEND])
+        node.host.turn_status[:] = [409, 409]
+        store.save_cursor(node.state, 0)
+        node.append(message(1, FRIEND, "bonjour"), message(2, FRIEND, "encore"))
+        api, task = start(node)
+        await until(lambda: store.load_cursor(node.state) == 2)
+        told = [s for s in node.sent() if s.get("to") == OWNER]
+        assert len(told) == 1 and "Places" in told[0]["text"]
+        await stop(api, task)
+
+    asyncio.run(run())

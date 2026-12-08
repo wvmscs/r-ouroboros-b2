@@ -46,6 +46,8 @@ SEND_TRIES = 3
 REPLY_TIMEOUT_SEC = 90.0
 # How long an owner's group order waits for its answer (the one that may be posted).
 ORDER_SEC = 1800.0
+# Least time between two warnings to the owners that the b2 place is not open.
+PLACE_TOLD_SEC = 3600.0
 # Photos only: other files stay in the node (`b2_files`).
 IMAGE_PREFIX = "image/"
 
@@ -81,6 +83,7 @@ class Runtime:
         self.links_answered: set[str] = set()
         # The group order of each owner that waits for its answer: where it may be posted.
         self.orders: dict[str, dict[str, Any]] = {}
+        self.place_closed_told = 0.0
         self.closed = False
         # The event being handled, and how many times the host did not take it.
         self.handling: int | None = None
@@ -273,8 +276,6 @@ class Runtime:
                 text = invitation_text(signed, code)
                 key = "invite_owner" if kind == OWNER else "invite_correspondent"
                 answer = commands.say(words, key, n=number, note=note or "-", text=text, link=invitation_link(text))
-                if kind == CORRESPONDENT:
-                    answer += "\n\n" + commands.say(words, "place_hint")
         elif name == "invitations":
             answer = commands.invitations(people, words, now)
         elif name == "revoke":
@@ -325,7 +326,7 @@ class Runtime:
         people = self.people()
         people.add_group(commands.channel_of(joined), joined, int(time.time()))
         people.save(self.state_dir)
-        return commands.say(words, "joined_channel", name=joined) + "\n\n" + commands.say(words, "place_hint")
+        return commands.say(words, "joined_channel", name=joined)
 
     async def join_server(self, client: McpClient, link: str, owner: str, server: str = "") -> str:
         """Enters a server by its link: pasted alone, after `/joindre`, or an owner's invitation
@@ -356,9 +357,7 @@ class Runtime:
         if not silent and owner:
             self.links_answered.add(link)
             key = "already_in_server" if already else "joining_server"
-            await self.send(
-                owner, commands.say(words, key, name=name or server or "…") + "\n\n" + commands.say(words, "place_hint")
-            )
+            await self.send(owner, commands.say(words, key, name=name or server or "…"))
         return ""
 
     async def server_gone(self, event: dict[str, Any]) -> None:
@@ -518,6 +517,18 @@ class Runtime:
             raise HostNotReady(str(answer.get("code") or response.status_code), wait if isinstance(wait, (int, float)) else None)
         # Rejected or blocked for good (place not connected, skill not granted): never sent again.
         self.api.log("warning", f"b2 bridge: the b2 place refused a message ({answer.get('code') or response.status_code}).")
+        await self.tell_place_closed()
+
+    async def tell_place_closed(self) -> None:
+        """Owners learn, at most once an hour, that correspondents and groups cannot reach
+        Ouroboros, and what to do. Only then: an open place needs no word."""
+        now = time.time()
+        if now - self.place_closed_told < PLACE_TOLD_SEC:
+            return
+        self.place_closed_told = now
+        text = commands.say(commands.texts(self.settings().language), "place_closed")
+        for owner in sorted(self.owners()):
+            await self.send(owner, text)
 
     async def place_send(
         self, conversation_id: str, text: str, account_id: str = "", client: McpClient | None = None
