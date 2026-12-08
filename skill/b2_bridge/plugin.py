@@ -7,12 +7,16 @@
   messages and photos to Ouroboros (`POST /chat/inject`).
 - A subscriber of `chat.outbound` sends Ouroboros's answers of those conversations back to
   the owner (`b2_private`).
-- Only the owner's fingerprints set in the settings (one per device) are heard. Other
-  private messages are counted, never read. Nothing of a message is written to disk or to the logs."""
+- Only the owner's fingerprints set in the settings (one per device) give orders.
+- The correspondents and groups listed in the settings (and the servers the owner sends
+  the node) reach Ouroboros as events of the b2 place (`POST /presence/turn`); Ouroboros
+  answers them with the tool `b2_reply`. Anyone else is counted, never read.
+- Nothing of a message is written to disk or to the logs."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import pathlib
 import time
@@ -20,9 +24,9 @@ from typing import Any
 
 import httpx
 
-from .lib import bridge
+from .lib import bridge, presence
 from .lib.mcp_client import B2Error, B2ToolError, McpClient, image_of
-from .lib.store import Settings, SettingsError, load_cursor, load_settings, save_cursor, save_settings
+from .lib.store import Settings, SettingsError, add_group, load_cursor, load_settings, save_cursor, save_settings
 
 # Longest wait asked of b2_events: under the call's own limit.
 EVENTS_WAIT_MS = 45_000
@@ -37,12 +41,18 @@ HOST_WAIT_SEC = 30.0
 HOST_TRIES = 40
 # Tries of one send to b2 before it is given up.
 SEND_TRIES = 3
+# Longest wait of the tool `b2_reply` for its sends (pieces of a long answer included).
+REPLY_TIMEOUT_SEC = 90.0
 # Photos only: other files stay in the node (`b2_files`).
 IMAGE_PREFIX = "image/"
 
 
 class HostNotReady(Exception):
     """The host did not take the message now; the same message is sent again later."""
+
+    def __init__(self, reason: str, wait: float | None = None) -> None:
+        super().__init__(reason)
+        self.wait = wait
 
 
 class Runtime:
@@ -52,7 +62,13 @@ class Runtime:
         self.api = api
         self.state_dir = pathlib.Path(api.get_state_dir())
         self.client: McpClient | None = None
-        self.client_settings: Settings | None = None
+        self.client_key: tuple[str, str] | None = None
+        # The node this bridge speaks for, read from b2_status at each start of b2 mcp.
+        self.node: presence.Node | None = None
+        # The extension loop: the tool's calls run their b2 work there.
+        self.loop: asyncio.AbstractEventLoop | None = None
+        # The continuation version the host offers for Presence turns (read once).
+        self.continuation: int | None = None
         self.ready = asyncio.Event()
         self.state = "starting"
         self.ignored_private = 0
@@ -71,15 +87,23 @@ class Runtime:
 
     async def connect(self, settings: Settings) -> McpClient:
         """The running b2 mcp for these settings; started again when they changed or it stopped."""
+        key = (settings.command, settings.home)
         client = self.client
-        if client is not None and client.alive and self.client_settings == settings:
+        if client is not None and client.alive and self.client_key == key:
             return client
         if client is not None:
             self.ready.clear()
             await client.close()
             self.client = None
         client = await McpClient.start(settings.command, settings.home)
-        self.client, self.client_settings = client, settings
+        self.client, self.client_key = client, key
+        self.node = presence.node_of(await client.call("b2_status", {}))
+        for group in sorted(settings.groups):
+            if group.startswith(("#", "geo:")):  # plain channels: the node joins them; servers join by link
+                try:
+                    await client.call("b2_join", {"channel": group})
+                except B2ToolError:
+                    self.api.log("warning", "b2 bridge: a listed channel could not be joined.")
         self.ready.set()
         return client
 
@@ -142,9 +166,148 @@ class Runtime:
             if image is not None:
                 await self.inject(bridge.inject_image_payload(file, image["mime"], image["data"]))
             return
+        invitation = bridge.owner_server_invitation(event, owners)
+        if invitation is not None:
+            await self.join_server(client, *invitation)
+            return
+        if event.get("event") == "server_join_refused":
+            self.api.log("warning", f"b2 bridge: a server refused the node ({event.get('reason') or 'refused'}).")
+            return
+        settings = self.settings()
+        if self.node is not None:
+            place_event = presence.place_event(event, self.node, owners, settings.admission)
+            if place_event is not None:
+                await self.submit_turn(place_event)
+                return
         if bridge.is_private_from_other(event, owners):
             self.ignored_private += 1
-            self.api.log("info", "b2 bridge: a private message from someone else than the owner was not read.")
+            self.api.log("info", "b2 bridge: a private message from someone not listed was not read.")
+
+    async def join_server(self, client: McpClient, server: str, link: str) -> None:
+        """The owner sent the node a server's invitation: it joins, and the server is listed."""
+        try:
+            await client.call("b2_server_join", {"link": link})
+        except B2ToolError as exc:
+            if "already" not in str(exc).lower():
+                self.api.log("warning", "b2 bridge: the node could not join a server the owner sent.")
+                return
+        add_group(self.state_dir, f"srv:{server}")
+        self.api.log("info", "b2 bridge: the node joined a server the owner sent; it is now listed.")
+
+    # --- the b2 place (Presence) ----------------------------------------------------
+
+    async def _host(self, method: str, path: str, payload: dict[str, Any] | None = None) -> httpx.Response:
+        async with httpx.AsyncClient(timeout=120, trust_env=False, follow_redirects=False) as http:
+            if method == "GET":
+                return await http.get(self._host_url(path), headers=self._headers())
+            return await http.post(self._host_url(path), headers=self._headers(), json=payload)
+
+    async def continuation_version(self) -> int:
+        """2 when the host lists it (it answers as soon as the author takes the event), else 1."""
+        if self.continuation is None:
+            try:
+                identity = (await self._host("GET", "/identity")).json()
+            except (httpx.HTTPError, ValueError):
+                identity = {}
+            versions = identity.get("presence_continuation_versions") if isinstance(identity, dict) else None
+            self.continuation = 2 if isinstance(versions, list) and 2 in versions else 1
+        return self.continuation
+
+    async def submit_turn(self, event: dict[str, Any]) -> None:
+        """Gives one event to the b2 place. Raises HostNotReady when it must go again later."""
+        body = {"event": event, "continuation_version": await self.continuation_version()}
+        try:
+            response = await self._host("POST", "/presence/turn", body)
+        except httpx.HTTPError as exc:
+            raise HostNotReady(type(exc).__name__) from exc
+        try:
+            answer = response.json()
+        except ValueError:
+            answer = {}
+        answer = answer if isinstance(answer, dict) else {}
+        if response.status_code < 300:
+            return
+        if answer.get("disposition") == "retry" or response.status_code == 429 or response.status_code >= 500:
+            wait = answer.get("retry_after")
+            raise HostNotReady(str(answer.get("code") or response.status_code), wait if isinstance(wait, (int, float)) else None)
+        # Rejected or blocked for good (place not connected, skill not granted): never sent again.
+        self.api.log("warning", f"b2 bridge: the b2 place refused a message ({answer.get('code') or response.status_code}).")
+
+    async def place_send(
+        self, conversation_id: str, text: str, account_id: str = "", client: McpClient | None = None
+    ) -> dict[str, Any]:
+        """The tool's work: writes `text` in a listed conversation. With `client`, through that
+        b2 mcp (the tool runs in another process than the poller); else through the poller's."""
+        if not str(text or "").strip():
+            return {"ok": False, "error": "Nothing to send: text is empty."}
+        node = self.node
+        if client is not None:
+            node = presence.node_of(await client.call("b2_status", {}))
+        if account_id and (node is None or bridge.normalise_fingerprint(account_id) != node.fingerprint):
+            return {"ok": False, "error": "account_id is not this b2 node."}
+        settings = self.settings()
+        target = conversation_id.strip()
+        kind = "private" if bridge.normalise_fingerprint(target) else "channel"
+        target = bridge.normalise_fingerprint(target) or (target.lower() if target.startswith("#") else target)
+        if target in settings.owners or not settings.admission.admits(kind, target):
+            return {"ok": False, "error": "This conversation is not a listed correspondent or group of the b2 place."}
+        try:
+            tool, arguments = presence.send_arguments(target, text)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        sent: list[str] = []
+        for piece in bridge.pieces(str(text).strip()):
+            arguments["text"] = piece
+            try:
+                if client is None:
+                    await asyncio.wait_for(self.ready.wait(), IDLE_SEC * 2)
+                via = client or self.client
+                if via is None:
+                    raise B2Error("b2 mcp is not running")
+                result = await via.call(tool, dict(arguments))
+            except (B2Error, asyncio.TimeoutError) as exc:
+                # The pieces already sent stay sent: say so, never claim the rest.
+                answer: dict[str, Any] = {"ok": False, "error": f"b2 did not send ({type(exc).__name__})."}
+                if sent:
+                    answer.update(observed_effect=True, conversation_id=target, message_ids=sent, sent_pieces=len(sent))
+                return answer
+            sent.append(str(result.get("msg_id") or "") if isinstance(result, dict) else "")
+        return {"ok": True, "observed_effect": True, "conversation_id": target, "message_ids": sent}
+
+    async def place_send_alone(self, conversation_id: str, text: str, account_id: str) -> dict[str, Any]:
+        """The tool in a process without the poller (the host runs tools in a worker): its own
+        short b2 mcp, closed after the send. It reads no events."""
+        settings = self.settings()
+        if not settings.ready:
+            return {"ok": False, "error": "The b2 bridge has no settings yet."}
+        try:
+            client = await McpClient.start(settings.command, settings.home)
+        except (B2Error, OSError) as exc:
+            return {"ok": False, "error": f"b2 mcp could not start ({type(exc).__name__})."}
+        try:
+            return await self.place_send(conversation_id, text, account_id, client=client)
+        except B2Error as exc:
+            return {"ok": False, "error": f"b2 did not answer ({type(exc).__name__})."}
+        finally:
+            await client.close()
+
+    def reply_tool(self, ctx: Any = None, conversation_id: str = "", text: str = "", account_id: str = "") -> str:
+        """The tool `b2_reply`, on a tool thread. Where the poller runs (same process), the send
+        goes through its b2 mcp; elsewhere through a b2 mcp of its own."""
+        loop = self.loop
+        late = {"ok": False, "error": "b2 did not answer in time; the message may or may not be sent."}
+        if loop is None or not loop.is_running():
+            work = asyncio.wait_for(self.place_send_alone(conversation_id, text, account_id), REPLY_TIMEOUT_SEC)
+            try:
+                return json.dumps(asyncio.run(work))
+            except TimeoutError:
+                return json.dumps(late)
+        future = asyncio.run_coroutine_threadsafe(self.place_send(conversation_id, text, account_id), loop)
+        try:
+            return json.dumps(future.result(REPLY_TIMEOUT_SEC))
+        except TimeoutError:
+            future.cancel()
+            return json.dumps(late)
 
     async def first_position(self, client: McpClient) -> int | None:
         """On the very first start: the number of the node's last event, so that the
@@ -187,6 +350,7 @@ class Runtime:
 
     async def run(self) -> None:
         """The supervised task: reads the node's events until the skill is unloaded."""
+        self.loop = asyncio.get_running_loop()
         while not self.closed:
             settings = self.settings()
             if not settings.ready:
@@ -204,7 +368,7 @@ class Runtime:
                     self.refusals = 0
                 else:
                     self.api.log("warning", f"b2 bridge: Ouroboros did not take a message now ({exc}); it is sent again.")
-                await asyncio.sleep(HOST_WAIT_SEC)
+                await asyncio.sleep(min(exc.wait, HOST_WAIT_SEC) if exc.wait else HOST_WAIT_SEC)
             except (B2Error, OSError) as exc:
                 self.state = "b2 unavailable"
                 self.api.log("warning", f"b2 bridge: b2 mcp is unavailable ({type(exc).__name__}: {exc}).")
@@ -281,6 +445,24 @@ def register(api) -> None:
     api.subscribe_event("chat.outbound", runtime.on_outbound)
     api.register_route("settings/save", handler=_settings_route(runtime), methods=("GET", "POST"))
     api.register_route("status", handler=_status_route(runtime), methods=("POST",))
+    api.register_tool(
+        "b2_reply",
+        runtime.reply_tool,
+        description=(
+            "Write a message in a conversation of the b2 place: a listed correspondent (fingerprint) or a listed "
+            "group (srv:<server>/<channel>, #name, geo:<hash>). Use the conversation_id of the event you answer."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "conversation_id": {"type": "string", "description": "The conversation of the b2 place."},
+                "text": {"type": "string", "description": "The words to send."},
+                "account_id": {"type": "string", "description": "The b2 node (optional; the event's account_id)."},
+            },
+            "required": ["conversation_id", "text"],
+        },
+        timeout_sec=int(REPLY_TIMEOUT_SEC) + 15,
+    )
     api.register_settings_section(
         "b2",
         title="b2 (NodusRetis)",
@@ -290,7 +472,9 @@ def register(api) -> None:
                     "type": "markdown",
                     "text": (
                         "Talk with Ouroboros in private messages of b2. The b2 node (`b2 run`) must run on this "
-                        "computer, under the same account. Only the owner's fingerprints below are heard."
+                        "computer, under the same account. Only the owner's fingerprints below give orders. "
+                        "The correspondents and groups listed below reach Ouroboros through the b2 place "
+                        "(Places); nobody else is read."
                     ),
                 },
                 {
@@ -322,6 +506,22 @@ def register(api) -> None:
                             "or lines. Required.",
                         },
                         {
+                            "name": "correspondents",
+                            "label": "Correspondents heard (b2 place)",
+                            "type": "textarea",
+                            "placeholder": "64 hexadecimal characters each",
+                            "help": "The b2 fingerprints of the people Ouroboros may talk with, besides you. They "
+                            "give no orders. Empty: nobody.",
+                        },
+                        {
+                            "name": "groups",
+                            "label": "Groups heard (b2 place)",
+                            "type": "textarea",
+                            "placeholder": "srv:<server>, srv:<server>/<channel>, #name or geo:<hash>",
+                            "help": "The groups Ouroboros reads. What is said there is never an order. A server "
+                            "link you send in private is added here. Empty: none.",
+                        },
+                        {
                             "name": "command",
                             "label": "b2 program",
                             "type": "text",
@@ -333,6 +533,13 @@ def register(api) -> None:
                             "label": "b2 data folder (B2_HOME)",
                             "type": "text",
                             "help": "Empty: b2's default folder.",
+                        },
+                        {
+                            "name": "name",
+                            "label": "Name in b2",
+                            "type": "text",
+                            "default": "Ouroboros",
+                            "help": "Default: Ouroboros. The name in the node's invitation and its welcome.",
                         },
                     ],
                     "submit_label": "Save",

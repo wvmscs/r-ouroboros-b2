@@ -20,19 +20,38 @@ FAKE = pathlib.Path(__file__).with_name("fake_b2.py")
 
 
 class Host:
-    """Records each /chat/inject; answers `status` (202 by default)."""
+    """Records each /chat/inject (answers `status`, 202 by default) and each /presence/turn
+    (answers `turn_status`, 202 by default); GET /identity offers continuation version 2."""
 
     def __init__(self):
-        self.injected, self.status = [], [202]
+        self.injected, self.status, self.turns, self.turn_status = [], [202], [], [202]
         host = self
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
 
+            def do_GET(self):
+                assert self.headers["X-Skill-Token"] == "token"
+                self.send_response(200 if self.path == "/identity" else 404)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"presence_continuation_versions": [1, 2]}).encode())
+
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 assert self.headers["X-Skill-Token"] == "token"
+                if self.path == "/presence/turn":
+                    queue = host.turn_status
+                    code = queue.pop(0) if len(queue) > 1 else queue[0]
+                    if code < 300:
+                        host.turns.append(body)
+                    answer = {"disposition": "retry", "retry_after": 0.1} if code == 429 else {}
+                    self.send_response(code)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(answer).encode())
+                    return
                 code = host.status.pop(0) if len(host.status) > 1 else host.status[0]
                 if code == 202:
                     host.injected.append(body)
@@ -79,17 +98,22 @@ class Api:
     def register_settings_section(self, *args, **kwargs):
         pass
 
+    def register_tool(self, name, handler, **kwargs):
+        self.tools = getattr(self, "tools", {})
+        self.tools[name] = handler
 
-def message(seq, peer, text, msg_id=None):
+
+def message(seq, peer, text, msg_id=None, kind="private", **extra):
     return {
         "event": "message",
         "seq": seq,
         "msg_id": msg_id or f"m{seq}",
-        "conversation": {"type": "private", "id": peer},
+        "conversation": {"type": kind, "id": peer},
         "from_peer": "0011",
         "from_nick": "william",
         "text": text,
         "outgoing": False,
+        **extra,
     }
 
 
@@ -117,9 +141,24 @@ def node(tmp_path, monkeypatch):
                 f.write(json.dumps(item) + "\n")
 
     def sent_lines():
-        return [json.loads(line) for line in sent.read_text().splitlines()] if sent.exists() else []
+        lines = [json.loads(line) for line in sent.read_text().splitlines()] if sent.exists() else []
+        return [line for line in lines if "join" not in line and "server_join" not in line]
 
-    yield type("Node", (), {"state": state, "host": host, "append": staticmethod(append), "sent": staticmethod(sent_lines)})
+    def joins():
+        lines = [json.loads(line) for line in sent.read_text().splitlines()] if sent.exists() else []
+        return [line for line in lines if "join" in line or "server_join" in line]
+
+    yield type(
+        "Node",
+        (),
+        {
+            "state": state,
+            "host": host,
+            "append": staticmethod(append),
+            "sent": staticmethod(sent_lines),
+            "joins": staticmethod(joins),
+        },
+    )
     host.server.shutdown()
 
 
@@ -242,3 +281,109 @@ def test_the_invitations_hello_gets_a_welcome(node):
         await stop(api, task)
 
     asyncio.run(run())
+
+
+FRIEND = "fe" * 32
+SERVER_CHANNEL = "srv:s1/c1"
+
+
+def test_listed_correspondents_and_groups_reach_the_place_others_do_not(node):
+    async def run():
+        settings = store.load_settings(node.state).form()
+        settings.update(correspondents=FRIEND, groups="#Club srv:s1")
+        store.save_settings(node.state, settings)
+        store.save_cursor(node.state, 0)
+        node.append(
+            message(1, FRIEND, "salut"),
+            message(2, OTHER, "inconnu"),
+            message(3, SERVER_CHANNEL, "@Ouroboros bonjour", kind="channel", from_key="56" * 32, verified=True),
+            message(4, "#autre", "ailleurs", kind="channel"),
+            message(5, "#club", "dans le club", kind="channel", from_peer="0099"),
+        )
+        api, task = start(node)
+        await until(lambda: store.load_cursor(node.state) == 5)
+        assert {"join": "#club"} in node.joins()
+        turns = [t["event"] for t in node.host.turns]
+        assert [t["conversation_id"] for t in turns] == [FRIEND, SERVER_CHANNEL, "#club"]
+        assert all(t["continuation_version"] == 2 for t in node.host.turns)
+        assert turns[0]["facts"] == ["any_message", "direct_message"]
+        assert turns[1]["facts"] == ["any_message", "mention"] and turns[1]["actor"]["authenticated"]
+        assert turns[2]["actor"]["platform_actor_id"] == "0099" and not turns[2]["actor"]["authenticated"]
+        assert node.host.injected == []
+        assert sum("not listed was not read" in m for _, m in api.logs) == 1
+        assert not any("salut" in m or "inconnu" in m for _, m in api.logs)
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
+def test_the_tool_answers_only_listed_conversations(node):
+    async def run():
+        settings = store.load_settings(node.state).form()
+        settings.update(groups="srv:s1")
+        store.save_settings(node.state, settings)
+        api, task = start(node)
+        reply = api.tools["b2_reply"]
+        for _ in range(100):  # the bridge starts b2 mcp first
+            sent = await asyncio.to_thread(reply, None, conversation_id=SERVER_CHANNEL, text="y" * 2100)
+            if "not running" not in sent:
+                break
+            await asyncio.sleep(0.05)
+        assert json.loads(sent)["ok"] and json.loads(sent)["observed_effect"]
+        refused = json.loads(await asyncio.to_thread(reply, None, conversation_id=OWNER, text="non"))
+        assert not refused["ok"]
+        stranger = json.loads(await asyncio.to_thread(reply, None, conversation_id="#autre", text="non"))
+        assert not stranger["ok"]
+        wrong_node = json.loads(
+            await asyncio.to_thread(reply, None, conversation_id=SERVER_CHANNEL, text="non", account_id=OTHER)
+        )
+        assert not wrong_node["ok"]
+        texts = [line["text"] for line in node.sent() if line.get("channel") == SERVER_CHANNEL]
+        assert texts[-2:] == ["y" * 2000, "y" * 100]
+        assert not any("non" == line["text"] for line in node.sent())
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
+def test_a_server_the_owner_sends_is_joined_and_listed(node):
+    async def run():
+        store.save_cursor(node.state, 0)
+        invitation = {"event": "server_invitation", "seq": 1, "from": OWNER, "server": "s9", "link": "b2://x"}
+        stranger = {"event": "server_invitation", "seq": 2, "from": OTHER, "server": "s8", "link": "b2://y"}
+        node.append(invitation, stranger)
+        api, task = start(node)
+        await until(lambda: store.load_cursor(node.state) == 2)
+        assert node.joins() == [{"server_join": "b2://x"}]
+        assert store.load_settings(node.state).groups == frozenset({"srv:s9"})
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
+def test_a_place_event_the_host_cannot_take_now_is_sent_again(node):
+    async def run():
+        settings = store.load_settings(node.state).form()
+        settings.update(correspondents=FRIEND)
+        store.save_settings(node.state, settings)
+        node.host.turn_status[:] = [429, 202]
+        store.save_cursor(node.state, 0)
+        node.append(message(1, FRIEND, "encore"))
+        api, task = start(node)
+        await until(lambda: len(node.host.turns) == 1 and store.load_cursor(node.state) == 1)
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
+def test_the_tool_sends_alone_where_the_poller_does_not_run(node):
+    """The host runs tools in a worker process: there the tool starts its own b2 mcp."""
+    settings = store.load_settings(node.state).form()
+    settings.update(correspondents=FRIEND)
+    store.save_settings(node.state, settings)
+    api = Api(node.state)
+    plugin.register(api)  # no poller started in this "process"
+    answer = json.loads(api.tools["b2_reply"](None, conversation_id=FRIEND.upper(), text="salut", account_id="12" * 32))
+    assert answer["ok"] and node.sent() == [{"to": FRIEND, "text": "salut"}]
+    wrong = json.loads(api.tools["b2_reply"](None, conversation_id=FRIEND, text="non", account_id=OTHER))
+    assert not wrong["ok"]

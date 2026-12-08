@@ -5,7 +5,8 @@
 input and output, with a node made of two files.
 
 - `FAKE_B2_EVENTS`: a JSON-lines file of events (the node's journal). The test appends to it.
-- `FAKE_B2_SENT`: a JSON-lines file where each `b2_private` call is written.
+- `FAKE_B2_SENT`: a JSON-lines file where each call that acts is written (`b2_private`,
+  `b2_send`, `b2_join`, `b2_server_join`).
 """
 
 import json
@@ -53,13 +54,31 @@ def events(args):
         time.sleep(0.1)
 
 
+NODE = {"fingerprint": "12" * 32, "identity_key": "34" * 32, "nickname": "Ouroboros"}
+
+
+def record(line):
+    with open(SENT, "a", encoding="utf-8") as f:
+        f.write(json.dumps(line) + "\n")
+
+
 def call(name, args):
     if name == "b2_events":
         return events(args)
+    if name == "b2_status":
+        return ok(NODE)
     if name == "b2_private":
-        with open(SENT, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"to": args.get("to"), "text": args.get("text")}) + "\n")
+        record({"to": args.get("to"), "text": args.get("text")})
         return ok({"msg_id": "sent"})
+    if name == "b2_send":
+        record({"channel": args.get("channel"), "text": args.get("text")})
+        return ok({"msg_id": "sent"})
+    if name == "b2_join":
+        record({"join": args.get("channel")})
+        return ok({"channel": args.get("channel")})
+    if name == "b2_server_join":
+        record({"server_join": args.get("link")})
+        return ok({"joined": True})
     if name == "b2_file":
         return {
             "content": [{"type": "text", "text": "photo"}, {"type": "image", "data": PNG, "mimeType": "image/png"}],
