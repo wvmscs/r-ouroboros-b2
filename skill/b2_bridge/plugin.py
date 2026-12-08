@@ -297,7 +297,11 @@ class Runtime:
             if changed:
                 people.save(self.state_dir)
         elif name == "groups":
-            answer = commands.groups(people, words)
+            try:
+                servers = await client.call("b2_servers", {})
+            except B2ToolError:
+                servers = None
+            answer = commands.groups(people, words, servers)
         elif name == "join":
             answer = await self.join(client, owner, rest, words)
         elif name == "leave":

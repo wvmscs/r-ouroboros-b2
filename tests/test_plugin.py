@@ -555,3 +555,17 @@ def test_owners_are_told_once_when_the_place_is_not_open(node):
         await stop(api, task)
 
     asyncio.run(run())
+
+
+def test_groups_show_the_server_name_and_what_each_group_is(node):
+    async def run():
+        bind(node.state, groups=["srv:5e7f00aa11bb22cc", "#club"])
+        store.save_cursor(node.state, 0)
+        node.append(message(1, OWNER, "/groupes"))
+        api, task = start(node)
+        await until(lambda: len(node.sent()) == 1)
+        text = node.sent()[0]["text"]
+        assert "Famille · serveur (#general, #annonces)" in text and "#club · canal simple" in text
+        await stop(api, task)
+
+    asyncio.run(run())
