@@ -40,7 +40,12 @@ COMMANDS = {
     "groups": "groups",
     "quitter": "leave",
     "leave": "leave",
+    "groupe": "order",
+    "group": "order",
 }
+# What the model starts its answer to an owner's group order with to post it in the channel
+# (as ouroboros-rs): without it, the answer goes to the owner only, in private.
+PUBLIC_MARK = "[public]"
 SERVER_LINK = "nodusretis://server"
 CHANNEL_LINK = "nodusretis://channel"
 
@@ -178,3 +183,72 @@ def channel_of(word: str) -> str:
     if lowered.startswith(("#", "geo:")):
         return lowered
     return text
+
+
+def public(answer: str) -> str | None:
+    """The text to post when `answer` starts with the public mark, else None."""
+    text = str(answer or "").strip()
+    if not text[: len(PUBLIC_MARK)].lower() == PUBLIC_MARK:
+        return None
+    return text[len(PUBLIC_MARK) :].lstrip(": ").strip()
+
+
+def order_target(rest: str) -> tuple[str, str, str] | None:
+    """`<group>[#channel] <order>` read as (group, channel, order); a plain channel is the
+    group itself (`#club`, `geo:u0`) with no channel. None without a group or an order."""
+    parts = words_of(rest)
+    if len(parts) < 2:
+        return None
+    first = parts[0]
+    # The order keeps its own spelling: the rest of the line after the first word.
+    head = rest.strip()
+    if head.startswith(("'", '"')):
+        end = head.find(head[0], 1)
+        order = head[end + 1 :].strip() if end > 0 else " ".join(parts[1:])
+    else:
+        order = head[len(first) :].strip() if head.startswith(first) else " ".join(parts[1:])
+    if not order:
+        return None
+    lowered = first.lower()
+    if lowered.startswith(("#", "geo:")):
+        return channel_of(first), "", order
+    group, _, channel = first.rpartition("#") if "#" in first else (first, "", "")
+    return group, channel, order
+
+
+def server_names(servers: Any) -> list[tuple[str, str]]:
+    """(id, name) of each server in `b2_servers`."""
+    rows = servers.get("servers") if isinstance(servers, dict) else servers
+    return [
+        (str(r.get("id")), str(r.get("name") or ""))
+        for r in (rows if isinstance(rows, list) else [])
+        if isinstance(r, dict) and r.get("id")
+    ]
+
+
+def server_name(servers: Any, server_id: str) -> str:
+    return next((name for sid, name in server_names(servers) if sid == server_id and name != sid), "")
+
+
+def server_channels(servers: Any, server_id: str) -> list[tuple[str, str]]:
+    """(conversation, name) of each channel of the server `server_id` in `b2_servers`."""
+    rows = servers.get("servers") if isinstance(servers, dict) else servers
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and str(row.get("id")) == server_id:
+            return [
+                (str(c.get("conversation")), str(c.get("name") or ""))
+                for c in row.get("channels") or []
+                if isinstance(c, dict) and c.get("conversation")
+            ]
+    return []
+
+
+def pick_channel(channels: list[tuple[str, str]], name: str) -> tuple[str, str] | None:
+    """The channel named `name` (case and `#` ignored); the only channel when `name` is empty."""
+    if not name:
+        return channels[0] if len(channels) == 1 else None
+    wanted = name.lstrip("#").lower()
+    for conversation, label in channels:
+        if label.lstrip("#").lower() == wanted or conversation.rpartition("/")[2].lower() == wanted:
+            return conversation, label
+    return None

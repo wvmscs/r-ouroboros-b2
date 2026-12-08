@@ -50,7 +50,18 @@ Le pont les exécute lui-même, jamais le modèle. Ses réponses sont dans
 | `/joindre geo:<geohash>` | Entre dans un canal de lieu |
 | `/groupes` (`/groups`) | Les groupes |
 | `/quitter <groupe>` (`/leave`) | Quitte un groupe |
+| `/groupe <groupe>[#canal] <ordre>` (`/group`) | Un ordre à exécuter dans ce groupe |
 | `/aide` | La liste |
+
+Pour `/groupe`, un serveur se désigne par son nom (casse libre) ou le début de son
+identifiant (4 caractères au moins) ; un nom avec des espaces va entre guillemets. Le canal
+peut être omis quand le serveur n'en a qu'un. Un canal simple se désigne par `#nom` : un
+canal public où le nœud n'est pas encore est d'abord rejoint, comme avec `/joindre #nom`.
+L'ordre va à Ouroboros comme un message du propriétaire. Sa réponse revient au
+propriétaire en privé. Elle n'est publiée dans le canal que si l'ordre demande d'y dire,
+d'y répondre ou de s'y présenter : Ouroboros la commence alors par `[public]`, et le pont
+publie le texte qui suit. Le propriétaire reçoit en privé l'identifiant du message b2 et le
+texte publié, ou l'erreur du nœud. Une marque oubliée ne publie jamais rien.
 
 Un propriétaire peut aussi inviter le nœud à un serveur depuis l'app : le serveur envoie
 son invitation au nœud, et le pont la suit quand elle vient d'un propriétaire.

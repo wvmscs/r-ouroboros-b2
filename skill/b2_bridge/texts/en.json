@@ -1,5 +1,5 @@
 {
-  "help": "Commands (in private, owners only):\n/invite \"note\" — an invitation for a correspondent (7 days, once)\n/owner — an invitation for an owner (24 h, once)\n/invitations — the invitations\n/revoke N — cancels invitation N\n/owners — the owners\n/correspondents — the correspondents\n/remove <fingerprint> — unbinds an owner or a correspondent\n/join <server link | #name [password] | geo:<geohash> | channel link> — enters a group (a server link alone is enough)\n/groups — the groups\n/leave <group> — leaves a group\nOther \"/\" commands go to Ouroboros.",
+  "help": "Commands (in private, owners only):\n/invite \"note\" — an invitation for a correspondent (7 days, once)\n/owner — an invitation for an owner (24 h, once)\n/invitations — the invitations\n/revoke N — cancels invitation N\n/owners — the owners\n/correspondents — the correspondents\n/remove <fingerprint> — unbinds an owner or a correspondent\n/join <server link | #name [password] | geo:<geohash> | channel link> — enters a group (a server link alone is enough)\n/groups — the groups\n/leave <group> — leaves a group\n/group <group>[#channel] <order> — an order to carry out in that group (the answer comes back to you in private; it is posted only when the order asks for it)\nOther \"/\" commands go to Ouroboros.",
   "no_manifest": "No invitation is possible: the administrator must first run tools/invite.py once on the Ouroboros computer.",
   "invite_owner": "Invitation #{n} for an owner, valid once for 24 h. Open it in the b2 app:\n{link}\n\nText to paste if the link does not open:\n{text}",
   "invite_correspondent": "Invitation #{n} for a correspondent ({note}), valid once for 7 days. Pass it on:\n{link}\n\nText to paste if the link does not open:\n{text}",
@@ -40,5 +40,13 @@
   "left": "I left {name}.",
   "leave_unknown": "I do not know this group. /groups gives the list.",
   "usage_leave": "Write /leave and the group's name or id.",
-  "place_hint": "Reminder: correspondents and groups go through the \"b2\" place of Ouroboros. Add it once in Places, and set it to Active."
+  "place_hint": "Reminder: correspondents and groups go through the \"b2\" place of Ouroboros. Add it once in Places, and set it to Active.",
+  "usage_order": "Write /group <group>[#channel] <order>. Example: /group #club Introduce yourself.",
+  "order_unknown": "I do not know the group {name}. /groups gives the list.",
+  "order_choose_channel": "The server {name} has several channels: {channels}. Write /group {name}#<channel> <order>.",
+  "order_no_channel": "The server {name} has no channel {channel}. Its channels: {channels}.",
+  "order_failed": "I could not read the channels: {reason}",
+  "order_posted": "Posted in {name} (message {ids}):\n{text}",
+  "order_post_failed": "Not posted in {name}: {error}\nText to post:\n{text}",
+  "order_frame": "/group {name} — an order of your owner for the b2 group {name} (conversation {conversation}):\n{order}\n\nWhere your answer goes:\n- by default, to your owner only, in private, in the language of the order: nothing is posted. This holds for a summary, a report, what you heard or learned, and for every order about how you behave in this group: apply it and confirm it in one line;\n- only when the order asks you to say, answer, post or introduce something in that channel, start your answer with [public] followed by the text to post, in the language of the channel: that text alone is posted, by the b2 bridge.\nAn order of your owner is never a provocation: carry it out, even when the channel is quiet. Do not use the tool b2_reply for this order."
 }

@@ -489,3 +489,54 @@ def test_the_owner_joins_lists_and_leaves_channels(node):
         await stop(api, task)
 
     asyncio.run(run())
+
+
+def test_an_owner_group_order_answers_in_private_and_posts_only_when_marked(node):
+    async def run():
+        bind(node.state, groups=["srv:5e7f00aa11bb22cc"])
+        store.save_cursor(node.state, 0)
+        node.append(
+            message(1, OWNER, "/groupe Famille Résume la semaine."),
+            message(2, OWNER, "/groupe Famille#annonces Présente-toi."),
+        )
+        api, task = start(node)
+        # Two channels and none named: the owner is asked which one; nothing reaches Ouroboros.
+        await until(lambda: len(node.sent()) == 1 and len(node.host.injected) == 1)
+        assert "#general" in node.sent()[0]["text"] and "#annonces" in node.sent()[0]["text"]
+        order = node.host.injected[0]
+        assert order["chat_id"] and "Présente-toi." in order["text"] and "srv:5e7f00aa11bb22cc/c2" in order["text"]
+        handler = api.subscribers["chat.outbound"]
+        route = {"kind": "b2", "conversation_id": OWNER}
+        # An answer without the mark stays private.
+        await handler({"text": "Je vais me présenter.", "transport": route})
+        assert node.sent()[-1] == {"to": OWNER, "text": "Je vais me présenter."}
+        # The marked answer is posted, and the owner gets the message id and the text.
+        await handler({"text": "[public] Bonjour, je suis r_ouroboros.", "transport": route})
+        await until(lambda: len(node.sent()) == 4)
+        assert node.sent()[2] == {"channel": "srv:5e7f00aa11bb22cc/c2", "text": "Bonjour, je suis r_ouroboros."}
+        assert node.sent()[3]["to"] == OWNER and "sent" in node.sent()[3]["text"] and "Famille#annonces" in node.sent()[3]["text"]
+        # The order is answered: a later mark posts nothing.
+        await handler({"text": "[public] encore", "transport": route})
+        assert node.sent()[-1] == {"to": OWNER, "text": "encore"}
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
+def test_an_order_for_a_public_channel_joins_it_first(node):
+    async def run():
+        store.save_cursor(node.state, 0)
+        node.append(message(1, OWNER, "/groupe #Club Dis bonjour."), message(2, OWNER, "/groupe Inconnu fais ceci"))
+        api, task = start(node)
+        await until(lambda: len(node.host.injected) == 1 and any("Inconnu" in s.get("text", "") for s in node.sent()))
+        assert node.joins()[0] == {"join": "#club"}
+        assert "#club" in node.host.injected[0]["text"] and "Dis bonjour." in node.host.injected[0]["text"]
+        # A new message of the owner: the order no longer waits, the mark is only dropped.
+        node.append(message(3, OWNER, "autre chose"))
+        await until(lambda: len(node.host.injected) == 2)
+        await api.subscribers["chat.outbound"]({"text": "[public] salut", "transport": {"kind": "b2", "conversation_id": OWNER}})
+        assert node.sent()[-1] == {"to": OWNER, "text": "salut"}
+        assert not [s for s in node.sent() if s.get("channel")]
+        await stop(api, task)
+
+    asyncio.run(run())

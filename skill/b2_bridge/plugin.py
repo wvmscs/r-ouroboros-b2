@@ -44,6 +44,8 @@ HOST_TRIES = 40
 SEND_TRIES = 3
 # Longest wait of the tool `b2_reply` for its sends (pieces of a long answer included).
 REPLY_TIMEOUT_SEC = 90.0
+# How long an owner's group order waits for its answer (the one that may be posted).
+ORDER_SEC = 1800.0
 # Photos only: other files stay in the node (`b2_files`).
 IMAGE_PREFIX = "image/"
 
@@ -77,6 +79,8 @@ class Runtime:
         self.refused_logged: dict[str, float] = {}
         self.server_requests: dict[str, str] = {}
         self.links_answered: set[str] = set()
+        # The group order of each owner that waits for its answer: where it may be posted.
+        self.orders: dict[str, dict[str, Any]] = {}
         self.closed = False
         # The event being handled, and how many times the host did not take it.
         self.handling: int | None = None
@@ -164,6 +168,8 @@ class Runtime:
             if command is not None:
                 await self.command(client, message.fingerprint, *command)
                 return
+            # A new message of the owner: an earlier group order no longer waits.
+            self.orders.pop(message.fingerprint, None)
             await self.inject(bridge.inject_payload(message))
             return
         file = bridge.owner_file(event, owners)
@@ -295,6 +301,8 @@ class Runtime:
             answer = await self.join(client, owner, rest, words)
         elif name == "leave":
             answer = await self.leave(client, rest, words)
+        elif name == "order":
+            answer = await self.order(client, owner, rest, words)
         if answer:
             await self.send(owner, answer)
 
@@ -390,6 +398,87 @@ class Runtime:
         people.remove_group(group_id)
         people.save(self.state_dir)
         return commands.say(words, "left", name=group.get("name"))
+
+    # --- owners' group orders (/groupe) ------------------------------------------------
+
+    async def order(self, client: McpClient, owner: str, rest: str, words: dict[str, str]) -> str:
+        """`/groupe <group>[#channel] <order>`, as in ouroboros-rs: the order goes to Ouroboros
+        as the owner's message; its answer comes back to the owner in private, and only an
+        answer that starts with the public mark is posted in the channel (`on_outbound`).
+        Returns the answer to the owner now ("" when the order went to Ouroboros)."""
+        target = commands.order_target(rest)
+        if target is None:
+            return commands.say(words, "usage_order")
+        group_word, channel_name, text = target
+        people = self.people()
+        if group_word.startswith(("#", "geo:")):
+            group = people.find_group(group_word)
+            if group is None and group_word.startswith("#"):
+                # A public plain channel the node is not in: it joins first, as `/joindre #name`.
+                note = await self.join(client, owner, group_word, words)
+                people = self.people()
+                group = people.find_group(group_word)
+                if group is None:
+                    return note
+            if group is None:
+                return commands.say(words, "order_unknown", name=group_word)
+            conversation, name = str(group["id"]), str(group.get("name") or group["id"])
+        else:
+            try:
+                servers = await client.call("b2_servers", {})
+            except B2ToolError as exc:
+                return commands.say(words, "order_failed", reason=str(exc)[:200])
+            group = self.find_server(people, group_word) or self.find_server_by_b2_name(people, servers, group_word)
+            if group is None:
+                return commands.say(words, "order_unknown", name=group_word)
+            server_id = str(group["id"])[4:]
+            label = commands.server_name(servers, server_id) or str(group.get("name") or group["id"])
+            channels = commands.server_channels(servers, server_id)
+            names = ", ".join("#" + n.lstrip("#") for _, n in channels) or "-"
+            picked = commands.pick_channel(channels, channel_name)
+            if picked is None:
+                key = "order_no_channel" if channel_name else "order_choose_channel"
+                return commands.say(words, key, name=label, channel=channel_name, channels=names)
+            conversation, name = picked[0], f"{label}#{picked[1].lstrip('#')}"
+        self.orders[owner] = {"conversation": conversation, "name": name, "until": time.time() + ORDER_SEC}
+        frame = commands.say(words, "order_frame", name=name, conversation=conversation, order=text)
+        await self.inject(bridge.inject_payload(bridge.OwnerMessage(owner, "", frame, "", 0)))
+        return ""
+
+    @staticmethod
+    def find_server(people: People, word: str) -> dict[str, Any] | None:
+        """A server group by its name (case ignored), its id, or the start of its id (4+)."""
+        group = people.find_group(word) or people.find_group(f"srv:{word}")
+        if group is not None:
+            return group if str(group.get("id")).startswith("srv:") else None
+        if len(word) >= 4:
+            found = [g for g in people.groups if str(g.get("id")).startswith(f"srv:{word}")]
+            if len(found) == 1:
+                return found[0]
+        return None
+
+    @staticmethod
+    def find_server_by_b2_name(people: People, servers: Any, word: str) -> dict[str, Any] | None:
+        """A server group by the name b2 gives it now (`b2_servers`), case ignored."""
+        known = {str(g.get("id")): g for g in people.groups}
+        found = [
+            known[f"srv:{server_id}"]
+            for server_id, name in commands.server_names(servers)
+            if name.lower() == word.lower() and f"srv:{server_id}" in known
+        ]
+        return found[0] if len(found) == 1 else None
+
+    async def post_order(self, owner: str, order: dict[str, Any], text: str) -> None:
+        """Posts the answer of an owner's order in its channel; the owner is told in private:
+        the b2 message ids and the text, or the node's error (never "posted" then)."""
+        words = commands.texts(self.settings().language)
+        result = await self.place_send(order["conversation"], text)
+        if result.get("ok"):
+            ids = ", ".join(i for i in result.get("message_ids") or [] if i) or "?"
+            await self.send(owner, commands.say(words, "order_posted", name=order["name"], ids=ids, text=text))
+        else:
+            error = str(result.get("error") or "?")
+            await self.send(owner, commands.say(words, "order_post_failed", name=order["name"], error=error, text=text))
 
     # --- the b2 place (Presence) ----------------------------------------------------
 
@@ -591,8 +680,21 @@ class Runtime:
         if not to:
             return
         text = bridge.outbound_text(event)
-        if text:
-            await self.send(to, text)
+        if not text:
+            return
+        order = self.orders.get(to)
+        if order is not None and order["until"] < time.time():
+            self.orders.pop(to, None)
+            order = None
+        posted = commands.public(text)
+        if posted is not None:
+            if order is not None and posted:
+                self.orders.pop(to, None)
+                await self.post_order(to, order, posted)
+                return
+            # No order waits: the mark is dropped and the words stay private.
+            text = posted or text
+        await self.send(to, text)
 
 
 def _settings_route(runtime: Runtime):

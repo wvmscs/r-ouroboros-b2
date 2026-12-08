@@ -46,7 +46,18 @@ The bridge runs them itself, never the model. Its answers are in `skill/b2_bridg
 | `/joindre geo:<geohash>` | Enters a location channel |
 | `/groupes` (`/groups`) | The groups |
 | `/quitter <group>` (`/leave`) | Leaves a group |
+| `/groupe <group>[#channel] <order>` (`/group`) | An order to carry out in that group |
 | `/aide` | The list |
+
+For `/groupe`, a server is named by its name (any case) or the start of its id (4
+characters at least); a name with spaces goes between quotes. The channel may be left out
+when the server has only one. A plain channel is named `#name`: a public channel the node is
+not in yet is joined first, as with `/joindre #name`. The order goes to Ouroboros as a
+message of the owner. Its answer comes back to the owner in private. It is posted in the
+channel only when the order asks to say, answer or introduce something there: Ouroboros then
+starts it with `[public]`, and the bridge posts the text after it. The owner gets, in
+private, the id of the b2 message and the posted text, or the node's error. A forgotten
+mark never posts anything.
 
 An owner can also invite the node to a server from the app: the server sends its
 invitation to the node, and the bridge follows it when it comes from an owner.

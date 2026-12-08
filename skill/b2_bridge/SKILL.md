@@ -59,9 +59,14 @@ the same computer as Ouroboros, under the same user account.
 - **Owners' commands**, written in private and run by the bridge (never by the model):
   `/inviter "note"`, `/proprietaire`, `/invitations`, `/revoquer N`, `/proprietaires`,
   `/correspondants`, `/retirer <fingerprint>`, `/joindre <link | #name [password] |
-  geo:<hash>>` (a server link alone is enough), `/groupes`, `/quitter <group>`, `/aide`.
-  English aliases: `/invite`, `/owner`, `/revoke`, `/owners`, `/correspondents`,
-  `/remove`, `/join`, `/groups`, `/leave`. Other slash commands go to Ouroboros.
+  geo:<hash>>` (a server link alone is enough), `/groupes`, `/quitter <group>`,
+  `/groupe <group>[#channel] <order>`, `/aide`. English aliases: `/invite`, `/owner`,
+  `/revoke`, `/owners`, `/correspondents`, `/remove`, `/join`, `/groups`, `/leave`,
+  `/group`.
+- **An owner's group order** (`/groupe`) goes to Ouroboros as the owner's message, with
+  where its answer goes. The answer comes back to the owner in private; only an answer
+  that starts with `[public]` is posted in the channel, by the bridge, and the owner gets
+  the b2 message id and the text, or the node's error. Other slash commands go to Ouroboros.
 - **Invitations** are made from the manifests the administrator signed once, with a fresh
   one-time code (only its SHA-256 is kept): 24 hours for an owner, 7 days for a
   correspondent. The app opens the invitation and says `hello` with the code; the bridge

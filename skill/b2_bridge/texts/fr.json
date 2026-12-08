@@ -1,5 +1,5 @@
 {
-  "help": "Commandes (en privé, propriétaires seulement) :\n/inviter \"note\" — une invitation de correspondant (7 jours, une fois)\n/proprietaire — une invitation de propriétaire (24 h, une fois)\n/invitations — les invitations\n/revoquer N — annule l'invitation N\n/proprietaires — les propriétaires\n/correspondants — les correspondants\n/retirer <empreinte> — délie un propriétaire ou un correspondant\n/joindre <lien de serveur | #nom [mot de passe] | geo:<geohash> | lien de canal> — entre dans un groupe (un lien de serveur seul suffit)\n/groupes — les groupes\n/quitter <groupe> — quitte un groupe\nLes autres commandes « / » vont à Ouroboros.",
+  "help": "Commandes (en privé, propriétaires seulement) :\n/inviter \"note\" — une invitation de correspondant (7 jours, une fois)\n/proprietaire — une invitation de propriétaire (24 h, une fois)\n/invitations — les invitations\n/revoquer N — annule l'invitation N\n/proprietaires — les propriétaires\n/correspondants — les correspondants\n/retirer <empreinte> — délie un propriétaire ou un correspondant\n/joindre <lien de serveur | #nom [mot de passe] | geo:<geohash> | lien de canal> — entre dans un groupe (un lien de serveur seul suffit)\n/groupes — les groupes\n/quitter <groupe> — quitte un groupe\n/groupe <groupe>[#canal] <ordre> — un ordre à exécuter dans ce groupe (la réponse vous revient en privé ; elle n'est publiée que si l'ordre le demande)\nLes autres commandes « / » vont à Ouroboros.",
   "no_manifest": "Pas d'invitation possible : l'administrateur doit d'abord lancer une fois tools/invite.py sur l'ordinateur d'Ouroboros.",
   "invite_owner": "Invitation n°{n} pour un propriétaire, valable une fois pendant 24 h. Ouvrez-la dans l'app b2 :\n{link}\n\nTexte à coller si le lien ne s'ouvre pas :\n{text}",
   "invite_correspondent": "Invitation n°{n} pour un correspondant ({note}), valable une fois pendant 7 jours. Transmettez-la :\n{link}\n\nTexte à coller si le lien ne s'ouvre pas :\n{text}",
@@ -40,5 +40,13 @@
   "left": "J'ai quitté {name}.",
   "leave_unknown": "Je ne connais pas ce groupe. /groupes donne la liste.",
   "usage_leave": "Écrivez /quitter suivi du nom ou de l'identifiant du groupe.",
-  "place_hint": "Rappel : les correspondants et les groupes passent par le lieu « b2 » d'Ouroboros. Il doit être ajouté une fois dans Places, et mis en « Actif »."
+  "place_hint": "Rappel : les correspondants et les groupes passent par le lieu « b2 » d'Ouroboros. Il doit être ajouté une fois dans Places, et mis en « Actif ».",
+  "usage_order": "Écrivez /groupe <groupe>[#canal] <ordre>. Exemple : /groupe #club Présente-toi.",
+  "order_unknown": "Je ne connais pas le groupe {name}. /groupes donne la liste.",
+  "order_choose_channel": "Le serveur {name} a plusieurs canaux : {channels}. Écrivez /groupe {name}#<canal> <ordre>.",
+  "order_no_channel": "Le serveur {name} n'a pas de canal {channel}. Ses canaux : {channels}.",
+  "order_failed": "Je n'ai pas pu lire les canaux : {reason}",
+  "order_posted": "Publié dans {name} (message {ids}) :\n{text}",
+  "order_post_failed": "Pas publié dans {name} : {error}\nTexte prévu :\n{text}",
+  "order_frame": "/groupe {name} — ordre de votre propriétaire pour le groupe b2 {name} (conversation {conversation}) :\n{order}\n\nOù va votre réponse :\n- par défaut, à votre propriétaire seul, en privé, dans la langue de l'ordre : rien n'est publié. Cela vaut pour une synthèse, un compte rendu, ce que vous avez entendu ou appris, et pour tout ordre sur votre façon d'agir dans ce groupe : appliquez-le et confirmez-le en une ligne ;\n- seulement quand l'ordre demande de dire, de répondre, de publier ou de vous présenter dans ce canal, commencez votre réponse par [public] suivi du texte à publier, dans la langue du canal : ce texte seul est publié, par le pont b2.\nUn ordre de votre propriétaire n'est jamais une provocation : exécutez-le, même si le canal est calme. N'utilisez pas l'outil b2_reply pour cet ordre."
 }

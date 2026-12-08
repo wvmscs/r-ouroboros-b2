@@ -25,6 +25,10 @@ PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAh
 delivered = 0  # events given without `after`, as b2 mcp keeps them from initialize on
 
 
+# The one permanent server the fake node is in (made-up id).
+SERVER = "5e7f00aa11bb22cc"
+
+
 def journal():
     try:
         with open(EVENTS, encoding="utf-8") as f:
@@ -88,6 +92,12 @@ def call(name, args):
     if name == "b2_server_join":
         record({"server_join": args.get("link")})
         return ok({"joined": True})
+    if name == "b2_servers":
+        channels = [
+            {"conversation": f"srv:{SERVER}/c1", "name": "general"},
+            {"conversation": f"srv:{SERVER}/c2", "name": "annonces"},
+        ]
+        return ok({"servers": [{"id": SERVER, "name": "Famille", "channels": channels}]})
     if name == "b2_file":
         return {
             "content": [{"type": "text", "text": "photo"}, {"type": "image", "data": PNG, "mimeType": "image/png"}],
