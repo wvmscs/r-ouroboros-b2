@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Ouroboros gives httpx and starlette to its skills; the tests need them too.
+httpx>=0.28
+starlette>=0.40
+pytest>=8
+reuse>=5
