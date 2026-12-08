@@ -14,8 +14,8 @@ Ouroboros. It works like the Telegram bridge that comes with Ouroboros.
 - Ouroboros's answers to those messages come back to you in b2.
 - Owner commands work as in the window (`/status`, `/panic`…). The first slash command
   binds your b2 conversation as the owner's chat; send it a second time to run it.
-- Only you are heard: the bridge reads the private messages of one b2 fingerprint, yours.
-  It counts the private messages of others and does not read them. It does not read
+- Only you are heard: the bridge reads the private messages of your b2 fingerprints only
+  (one per device: phone, computer). It counts the private messages of others and does not read them. It does not read
   groups or channels.
 - It keeps no message: not on disk, not in the logs.
 
@@ -27,7 +27,7 @@ Next version: groups and correspondents, through the "Places" of Ouroboros.
 - A b2 node on the same computer, under the same user account (`b2 run`), with its own
   identity. The bridge starts `b2 mcp --allow-send` beside it, and nothing more: never
   `--allow-admin` nor `--allow-panic`.
-- Your fingerprint: the bridge hears only it. Your app gets in touch with the Ouroboros
+- Your fingerprints: the bridge hears only them. Your app gets in touch with the Ouroboros
   node by opening its invitation (step 6).
 
 ## Install
@@ -44,7 +44,8 @@ Next version: groups and correspondents, through the "Places" of Ouroboros.
 4. Turn the skill on. Accept the two permissions it asks for: send your messages into the
    chat (`inject_chat`) and read the chat's answers (`chat.outbound`).
 5. Open the skill's settings (**Settings → Skill settings → b2 (NodusRetis)**). Enter the
-   fingerprint of **your own** b2 node: 64 hexadecimal characters. Choose **Save**.
+   fingerprint of **each of your own** b2 devices: 64 hexadecimal characters each,
+   separated by spaces or lines. Choose **Save**.
 6. On the Ouroboros computer, make the node's invitation (an admin order of b2, yours):
 
    ```sh
@@ -59,7 +60,7 @@ Next version: groups and correspondents, through the "Places" of Ouroboros.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| Owner's b2 fingerprint | none (required) | The fingerprint of your own b2 node. |
+| Owner's b2 fingerprints | none (required) | The fingerprints of your own b2 devices, one per device. |
 | b2 program | `b2` | The b2 program, found in the PATH. |
 | b2 data folder | b2's default | The node's data folder (`B2_HOME`). |
 | Name in b2 | `Ouroboros` | The name given to the node's invitation (`b2 service invite --name`). |
@@ -67,7 +68,7 @@ Next version: groups and correspondents, through the "Places" of Ouroboros.
 A server started by a service unit can set them in the environment instead:
 
 ```sh
-# B2_BRIDGE_OWNER=<your fingerprint>   # no default: required
+# B2_BRIDGE_OWNERS="<fp1> <fp2>"      # no default: required
 # B2_BRIDGE_COMMAND=b2                  # default: b2
 # B2_BRIDGE_HOME=                       # default: b2's own folder
 # B2_BRIDGE_NAME=Ouroboros             # default: Ouroboros

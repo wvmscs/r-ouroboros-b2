@@ -15,8 +15,8 @@ Ouroboros. Il fonctionne comme le pont Telegram livré avec Ouroboros.
 - Les commandes du propriétaire marchent comme dans la fenêtre (`/status`, `/panic`…). La
   première commande « / » lie votre conversation b2 comme fil du propriétaire ;
   envoyez-la une seconde fois pour l'exécuter.
-- Vous seul êtes entendu : le pont lit les messages privés d'une seule empreinte b2, la
-  vôtre. Il compte les messages privés des autres et ne les lit pas. Il ne lit ni les
+- Vous seul êtes entendu : le pont lit seulement les messages privés de vos empreintes b2
+  (une par appareil : téléphone, ordinateur). Il compte les messages privés des autres et ne les lit pas. Il ne lit ni les
   groupes ni les canaux.
 - Il ne garde aucun message : ni sur disque, ni dans les journaux.
 
@@ -28,7 +28,7 @@ Version suivante : groupes et correspondants, avec les « Places » d'Ouroboros.
 - Un nœud b2 sur le même ordinateur, sous le même compte (`b2 run`), avec sa propre
   identité. Le pont lance `b2 mcp --allow-send` à côté, et rien de plus : jamais
   `--allow-admin` ni `--allow-panic`.
-- Votre empreinte : le pont n'écoute qu'elle. Votre appli entre en contact avec le nœud
+- Vos empreintes : le pont n'écoute qu'elles. Votre appli entre en contact avec le nœud
   d'Ouroboros en ouvrant son invitation (étape 6).
 
 ## Installer
@@ -46,8 +46,8 @@ Version suivante : groupes et correspondants, avec les « Places » d'Ouroboros.
 4. Activez le skill. Acceptez les deux permissions demandées : envoyer vos messages dans
    le fil (`inject_chat`) et lire les réponses du fil (`chat.outbound`).
 5. Ouvrez les réglages du skill (**Settings → Skill settings → b2 (NodusRetis)**). Entrez
-   l'empreinte de **votre propre** nœud b2 : 64 caractères hexadécimaux. Choisissez
-   **Save**.
+   l'empreinte de **chacun de vos** appareils b2 : 64 caractères hexadécimaux chacune,
+   séparées par des espaces ou des lignes. Choisissez **Save**.
 6. Sur l'ordinateur d'Ouroboros, créez l'invitation du nœud (un ordre d'administration de
    b2, le vôtre) :
 
@@ -63,7 +63,7 @@ Version suivante : groupes et correspondants, avec les « Places » d'Ouroboros.
 
 | Réglage | Défaut | Sens |
 | --- | --- | --- |
-| Empreinte b2 du propriétaire | aucun (obligatoire) | L'empreinte de votre propre nœud b2. |
+| Empreintes b2 du propriétaire | aucun (obligatoire) | Les empreintes de vos appareils b2, une par appareil. |
 | Programme b2 | `b2` | Le programme b2, trouvé dans le PATH. |
 | Dossier de données b2 | celui de b2 | Le dossier du nœud (`B2_HOME`). |
 | Nom dans b2 | `Ouroboros` | Le nom donné à l'invitation du nœud (`b2 service invite --name`). |
@@ -71,7 +71,7 @@ Version suivante : groupes et correspondants, avec les « Places » d'Ouroboros.
 Un serveur lancé par un service peut les donner par l'environnement :
 
 ```sh
-# B2_BRIDGE_OWNER=<votre empreinte>     # pas de défaut : obligatoire
+# B2_BRIDGE_OWNERS="<fp1> <fp2>"      # pas de défaut : obligatoire
 # B2_BRIDGE_COMMAND=b2                  # défaut : b2
 # B2_BRIDGE_HOME=                       # défaut : le dossier de b2
 # B2_BRIDGE_NAME=Ouroboros             # défaut : Ouroboros

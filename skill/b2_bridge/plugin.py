@@ -7,8 +7,8 @@
   messages and photos to Ouroboros (`POST /chat/inject`).
 - A subscriber of `chat.outbound` sends Ouroboros's answers of those conversations back to
   the owner (`b2_private`).
-- Only the owner set in the settings is heard. Other private messages are counted, never
-  read. Nothing of a message is written to disk or to the logs."""
+- Only the owner's fingerprints set in the settings (one per device) are heard. Other
+  private messages are counted, never read. Nothing of a message is written to disk or to the logs."""
 
 from __future__ import annotations
 
@@ -117,8 +117,8 @@ class Runtime:
 
     # --- inbound --------------------------------------------------------------------
 
-    async def handle(self, client: McpClient, event: dict[str, Any], owner: str) -> None:
-        message = bridge.owner_message(event, owner)
+    async def handle(self, client: McpClient, event: dict[str, Any], owners: frozenset[str]) -> None:
+        message = bridge.owner_message(event, owners)
         if message is not None:
             line = bridge.dialog(message.text)
             if line is None:
@@ -126,9 +126,9 @@ class Runtime:
                 return
             answer = bridge.dialog_answer(line, self.settings().name, int(time.time() * 1000), message.written_ms)
             if answer:
-                await self.send(owner, answer)
+                await self.send(message.fingerprint, answer)
             return
-        file = bridge.owner_file(event, owner)
+        file = bridge.owner_file(event, owners)
         if file is not None:
             if not file.mime.startswith(IMAGE_PREFIX):
                 self.api.log("info", "b2 bridge: a file of the owner that is not a photo stays in the node.")
@@ -142,7 +142,7 @@ class Runtime:
             if image is not None:
                 await self.inject(bridge.inject_image_payload(file, image["mime"], image["data"]))
             return
-        if bridge.is_private_from_other(event, owner):
+        if bridge.is_private_from_other(event, owners):
             self.ignored_private += 1
             self.api.log("info", "b2 bridge: a private message from someone else than the owner was not read.")
 
@@ -181,7 +181,7 @@ class Runtime:
                 self.api.log("warning", "b2 bridge: some events of the node were lost (node restarted or journal full).")
             else:
                 self.handling = bridge.event_seq(event)
-                await self.handle(client, event, settings.owner)  # HostNotReady: the position stays here
+                await self.handle(client, event, settings.owners)  # HostNotReady: the position stays here
                 self.refusals = 0
             self.advance(bridge.event_seq(event))
 
@@ -231,7 +231,7 @@ class Runtime:
                     await asyncio.sleep(2.0 * attempt)
 
     async def on_outbound(self, event: dict[str, Any]) -> None:
-        to = bridge.outbound_target(event, self.settings().owner)
+        to = bridge.outbound_target(event, self.settings().owners)
         if not to:
             return
         text = bridge.outbound_text(event)
@@ -258,7 +258,7 @@ def _settings_route(runtime: Runtime):
         message = (
             "Saved. The bridge uses them within 15 seconds."
             if saved.ready
-            else "Saved. The bridge waits for the owner's fingerprint."
+            else "Saved. The bridge waits for the owner's fingerprints."
         )
         return JSONResponse({"ok": True, "message": message})
 
@@ -290,7 +290,7 @@ def register(api) -> None:
                     "type": "markdown",
                     "text": (
                         "Talk with Ouroboros in private messages of b2. The b2 node (`b2 run`) must run on this "
-                        "computer, under the same account. Only the owner below is heard."
+                        "computer, under the same account. Only the owner's fingerprints below are heard."
                     ),
                 },
                 {
@@ -314,11 +314,12 @@ def register(api) -> None:
                     "method": "POST",
                     "fields": [
                         {
-                            "name": "owner",
-                            "label": "Owner's b2 fingerprint",
-                            "type": "text",
-                            "placeholder": "64 hexadecimal characters",
-                            "help": "The fingerprint of your own b2 node, as `b2 status` shows it. Required.",
+                            "name": "owners",
+                            "label": "Owner's b2 fingerprints",
+                            "type": "textarea",
+                            "placeholder": "64 hexadecimal characters, one per device",
+                            "help": "The fingerprint of each of your b2 devices (phone, computer), separated by spaces "
+                            "or lines. Required.",
                         },
                         {
                             "name": "command",

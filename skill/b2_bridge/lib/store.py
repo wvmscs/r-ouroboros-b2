@@ -11,7 +11,7 @@ import pathlib
 from dataclasses import dataclass
 from typing import Any
 
-from .bridge import normalise_fingerprint
+from .bridge import parse_owners
 
 SETTINGS_FILE = "settings.json"
 CURSOR_FILE = "cursor.json"
@@ -21,8 +21,8 @@ DEFAULT_NAME = "Ouroboros"
 
 @dataclass(frozen=True)
 class Settings:
-    # The owner's b2 fingerprint (64 hexadecimal characters). Empty: the bridge waits.
-    owner: str = ""
+    # The owner's b2 fingerprints, one per device (64 hexadecimal characters). Empty: the bridge waits.
+    owners: frozenset[str] = frozenset()
     # The b2 program. Default: `b2`, found in the PATH.
     command: str = DEFAULT_COMMAND
     # The b2 node's data folder (B2_HOME). Empty: b2's default folder.
@@ -32,11 +32,11 @@ class Settings:
 
     @property
     def ready(self) -> bool:
-        return bool(self.owner)
+        return bool(self.owners)
 
     def form(self) -> dict[str, str]:
         """The values the settings form shows."""
-        return {"owner": self.owner, "command": self.command, "home": self.home, "name": self.name}
+        return {"owners": " ".join(sorted(self.owners)), "command": self.command, "home": self.home, "name": self.name}
 
 
 def _read_json(path: pathlib.Path) -> dict[str, Any]:
@@ -59,11 +59,14 @@ def _write_json(path: pathlib.Path, value: dict[str, Any]) -> None:
 def load_settings(state_dir: pathlib.Path) -> Settings:
     raw = _read_json(state_dir / SETTINGS_FILE)
     # The environment fills what the form left empty (a server started by a service unit).
-    owner = normalise_fingerprint(raw.get("owner") or os.environ.get("B2_BRIDGE_OWNER", ""))
+    try:
+        owners = parse_owners(raw.get("owners") or os.environ.get("B2_BRIDGE_OWNERS", ""))
+    except ValueError:
+        owners = frozenset()  # a wrong list hears nobody
     command = str(raw.get("command") or os.environ.get("B2_BRIDGE_COMMAND", "") or DEFAULT_COMMAND).strip()
     home = str(raw.get("home") or os.environ.get("B2_BRIDGE_HOME", "") or "").strip()
     name = str(raw.get("name") or os.environ.get("B2_BRIDGE_NAME", "") or DEFAULT_NAME).strip()
-    return Settings(owner=owner, command=command, home=home, name=name)
+    return Settings(owners=owners, command=command, home=home, name=name)
 
 
 class SettingsError(ValueError):
@@ -71,13 +74,13 @@ class SettingsError(ValueError):
 
 
 def save_settings(state_dir: pathlib.Path, form: dict[str, Any]) -> Settings:
-    """Saves the form. An owner that is not a fingerprint is refused, never saved half."""
-    owner_text = str(form.get("owner") or "").strip()
-    owner = normalise_fingerprint(owner_text)
-    if owner_text and not owner:
-        raise SettingsError("The owner's fingerprint must have 64 hexadecimal characters.")
+    """Saves the form. A list with a word that is not a fingerprint is refused, never saved half."""
+    try:
+        owners = parse_owners(str(form.get("owners") or ""))
+    except ValueError as exc:
+        raise SettingsError(f"Not a fingerprint (64 hexadecimal characters): {exc}") from exc
     settings = Settings(
-        owner=owner,
+        owners=owners,
         command=str(form.get("command") or "").strip() or DEFAULT_COMMAND,
         home=str(form.get("home") or "").strip(),
         name=str(form.get("name") or "").strip() or DEFAULT_NAME,

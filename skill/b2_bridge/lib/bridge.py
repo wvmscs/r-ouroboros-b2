@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -78,11 +79,26 @@ def _private_peer(event: dict[str, Any]) -> str:
     return normalise_fingerprint(conversation.get("id"))
 
 
-def owner_message(event: dict[str, Any], owner: str) -> OwnerMessage | None:
-    """The event as a private message from `owner`; None for any other event."""
-    if event.get("event") != "message" or event.get("outgoing") is True or not owner:
+def parse_owners(text: str) -> frozenset[str]:
+    """The fingerprints of a list written by hand (spaces, commas or lines between them).
+    Raises ValueError naming the first word that is not a fingerprint."""
+    owners = set()
+    for word in re.split(r"[\s,;]+", str(text or "").strip()):
+        if not word:
+            continue
+        fingerprint = normalise_fingerprint(word)
+        if not fingerprint:
+            raise ValueError(word[:16])
+        owners.add(fingerprint)
+    return frozenset(owners)
+
+
+def owner_message(event: dict[str, Any], owners: Collection[str]) -> OwnerMessage | None:
+    """The event as a private message from one of the `owners`; None for any other event."""
+    if event.get("event") != "message" or event.get("outgoing") is True:
         return None
-    if _private_peer(event) != owner:
+    owner = _private_peer(event)
+    if not owner or owner not in owners:
         return None
     text = str(event.get("text") or "").strip()
     if not text or event.get("retracted") is True:
@@ -97,11 +113,12 @@ def owner_message(event: dict[str, Any], owner: str) -> OwnerMessage | None:
     )
 
 
-def owner_file(event: dict[str, Any], owner: str) -> OwnerFile | None:
-    """The event as a file from `owner` in private; None for any other event."""
-    if event.get("event") != "file" or event.get("outgoing") is True or not owner:
+def owner_file(event: dict[str, Any], owners: Collection[str]) -> OwnerFile | None:
+    """The event as a file from one of the `owners` in private; None for any other event."""
+    if event.get("event") != "file" or event.get("outgoing") is True:
         return None
-    if _private_peer(event) != owner:
+    owner = _private_peer(event)
+    if not owner or owner not in owners:
         return None
     file_id = str(event.get("id") or "")
     if not file_id:
@@ -150,14 +167,14 @@ def dialog_answer(value: dict, service: str, now_ms: int, written_ms: int | None
     return f"{DIALOG_PREFIX} {json.dumps(body, ensure_ascii=False, separators=(',', ':'))}"
 
 
-def is_private_from_other(event: dict[str, Any], owner: str) -> bool:
+def is_private_from_other(event: dict[str, Any], owners: Collection[str]) -> bool:
     """A private message or file from someone else than the owner: counted, never read."""
     if event.get("event") not in ("message", "file") or event.get("outgoing") is True:
         return False
     conversation = event.get("conversation")
     if not isinstance(conversation, dict) or conversation.get("type") != "private":
         return False
-    return _private_peer(event) != owner
+    return _private_peer(event) not in owners
 
 
 def sender_label(nickname: str) -> str:
@@ -209,17 +226,16 @@ def _child_final_report(event: dict[str, Any]) -> bool:
     return not (event.get("is_progress") or event.get("card_row") or event.get("subagent_event") or event.get("system_type"))
 
 
-def outbound_target(event: dict[str, Any], owner: str) -> str:
+def outbound_target(event: dict[str, Any], owners: Collection[str]) -> str:
     """The fingerprint a host row goes to, or "" when it stays in the host.
 
     Only rows of a conversation this bridge opened, with the owner, leave. Progress notes,
     helper cards and web-only receipts stay in the host, as with the Telegram bridge."""
-    if not owner:
-        return ""
     route = event.get("transport")
     if not isinstance(route, dict) or route.get("kind") != TRANSPORT_KIND:
         return ""
-    if normalise_fingerprint(route.get("conversation_id")) != owner:
+    owner = normalise_fingerprint(route.get("conversation_id"))
+    if not owner or owner not in owners:
         return ""
     if event.get("is_progress") or event.get("subagent_event"):
         return ""

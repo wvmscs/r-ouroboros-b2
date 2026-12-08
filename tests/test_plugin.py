@@ -109,7 +109,7 @@ def node(tmp_path, monkeypatch):
     command.chmod(0o755)
     state = tmp_path / "state"
     state.mkdir()
-    store.save_settings(state, {"owner": OWNER.upper(), "command": str(command)})
+    store.save_settings(state, {"owners": f"{OWNER.upper()} {'ef' * 32}", "command": str(command)})
 
     def append(*items):
         with events.open("a") as f:
@@ -211,8 +211,8 @@ def test_a_photo_of_the_owner_goes_in_as_an_image(node):
 
 def test_settings_refuse_a_wrong_fingerprint(tmp_path):
     with pytest.raises(store.SettingsError):
-        store.save_settings(tmp_path, {"owner": "william"})
-    saved = store.save_settings(tmp_path, {"owner": "", "command": ""})
+        store.save_settings(tmp_path, {"owners": "william"})
+    saved = store.save_settings(tmp_path, {"owners": "", "command": ""})
     assert not saved.ready and saved.command == "b2"
 
 

@@ -40,7 +40,7 @@ user account.
 - Ouroboros's answers in those conversations go back to the owner as b2 private
   messages, cut in pieces of 2,000 characters at most. Progress notes and helper cards
   stay in the window.
-- The owner is the b2 fingerprint set in the settings. A private message of anyone else
+- The owner is the b2 fingerprints set in the settings, one per device. A private message of anyone else
   is counted and never read. Group and channel messages are not read.
 - The owner's app opens the node's invitation (`b2 service invite --kind agent`) and says
   `hello`: the bridge answers `welcome` to the owner only. Dialogue lines (`b2-dialog/1`)
@@ -50,7 +50,7 @@ user account.
 
 ## What it keeps
 
-In its state folder: `settings.json` (owner fingerprint, b2 program, b2 data folder) and
+In its state folder: `settings.json` (owner fingerprints, b2 program, b2 data folder) and
 `cursor.json` (number of the last b2 event handled). Nothing of a message, in files or in
 the logs.
 
@@ -58,11 +58,11 @@ the logs.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| Owner's b2 fingerprint | none (required) | The fingerprint of the owner's own b2 node, 64 hexadecimal characters. |
+| Owner's b2 fingerprints | none (required) | The fingerprints of the owner's own b2 devices, 64 hexadecimal characters each, separated by spaces. |
 | b2 program | `b2` | The b2 program, found in the PATH. |
 | b2 data folder | b2's default | The node's folder (`B2_HOME`). |
 | Name in b2 | `Ouroboros` | The name given to the node's invitation (`b2 service invite --name`). |
 
-The environment variables `B2_BRIDGE_OWNER`, `B2_BRIDGE_COMMAND`, `B2_BRIDGE_HOME` and
+The environment variables `B2_BRIDGE_OWNERS`, `B2_BRIDGE_COMMAND`, `B2_BRIDGE_HOME` and
 `B2_BRIDGE_NAME`
 fill a setting left empty (for a server started by a service unit).
