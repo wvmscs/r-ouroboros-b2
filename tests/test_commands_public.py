@@ -17,7 +17,7 @@ def test_the_public_mark_is_found_in_markdown():
 
 def test_the_reply_tool_says_what_stays_private():
     text = commands.reply_tool_description()
-    assert "only way to answer in b2" in text
+    assert "posted for you" in text and "posted twice" in text
     assert "BIBLE.md" in text and "Never speak of how you work inside" in text
 
 

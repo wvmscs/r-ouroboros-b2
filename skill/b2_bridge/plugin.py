@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import json
 import os
 import pathlib
@@ -50,6 +51,11 @@ ORDER_SEC = 1800.0
 PLACE_TOLD_SEC = 3600.0
 # Photos only: other files stay in the node (`b2_files`).
 IMAGE_PREFIX = "image/"
+# Presence work of the place: polled every FOLLOW_SEC seconds for its answers, at most
+# FOLLOW_MAX_SEC seconds; the last SPOKEN_KEPT output references are kept to post each once.
+FOLLOW_SEC = 3.0
+FOLLOW_MAX_SEC = 3600.0
+SPOKEN_KEPT = 500
 
 
 class HostNotReady(Exception):
@@ -84,6 +90,11 @@ class Runtime:
         # The group order of each owner that waits for its answer: where it may be posted.
         self.orders: dict[str, dict[str, Any]] = {}
         self.place_closed_told = 0.0
+        # Presence work followed for its answers: reference -> (conversation, start time).
+        # Its words are posted in that conversation once, by their output_ref.
+        self.follows: dict[str, tuple[str, float]] = {}
+        self.spoken: collections.OrderedDict[str, None] = collections.OrderedDict()
+        self.follower: asyncio.Task[None] | None = None
         self.closed = False
         # The event being handled, and how many times the host did not take it.
         self.handling: int | None = None
@@ -127,6 +138,8 @@ class Runtime:
 
     def kill(self) -> None:
         self.closed = True
+        if self.follower is not None:
+            self.follower.cancel()
         if self.client is not None:
             self.client.kill()
 
@@ -521,6 +534,7 @@ class Runtime:
             answer = {}
         answer = answer if isinstance(answer, dict) else {}
         if response.status_code < 300:
+            await self.take_answer(answer, str(event.get("conversation_id") or ""))
             return
         if answer.get("disposition") == "retry" or response.status_code == 429 or response.status_code >= 500:
             wait = answer.get("retry_after")
@@ -528,6 +542,79 @@ class Runtime:
         # Rejected or blocked for good (place not connected, skill not granted): never sent again.
         self.api.log("warning", f"b2 bridge: the b2 place refused a message ({answer.get('code') or response.status_code}).")
         await self.tell_place_closed()
+
+    async def take_answer(self, answer: dict[str, Any], conversation_id: str) -> None:
+        """What the host answered for a turn of the place, or a poll of its work. The answer
+        is the place's speech (the connector declares no door): each selected output is
+        posted once in the conversation; work still running is followed."""
+        outputs = answer.get("outputs") if isinstance(answer.get("outputs"), list) else []
+        final = {"output_ref": answer.get("output_ref"), "outcome": answer.get("outcome"), "text": answer.get("text")}
+        for output in [*outputs, final]:
+            if isinstance(output, dict):
+                await self.speak(conversation_id, output, str(answer.get("turn_ref") or answer.get("work_ref") or ""))
+        status = str(answer.get("status") or "")
+        for key in ("continuation_ref", "work_ref", "child_work_ref"):
+            ref = str(answer.get(key) or "")
+            running = status in ("continuing", "pending") or answer.get("outcome") == "deferred" or key == "child_work_ref"
+            if ref and running and ref not in self.follows and not self.done(ref):
+                self.follows[ref] = (conversation_id, time.monotonic())
+
+    def done(self, ref: str) -> bool:
+        return f"done:{ref}" in self.spoken
+
+    def remember(self, key: str) -> None:
+        self.spoken[key] = None
+        while len(self.spoken) > SPOKEN_KEPT:
+            self.spoken.popitem(last=False)
+
+    async def speak(self, conversation_id: str, output: dict[str, Any], work: str) -> None:
+        """Posts one selected output (outcome `message`) in its conversation, at most once."""
+        text = str(output.get("text") or "").strip()
+        if output.get("outcome", "message") != "message" or not text or not conversation_id:
+            return
+        key = str(output.get("output_ref") or "") or f"{work}:{len(text)}:{hash(text)}"
+        if key in self.spoken:
+            return
+        self.remember(key)
+        result = await self.place_send(conversation_id, text)
+        if not result.get("ok"):
+            self.api.log("warning", f"b2 bridge: an answer of the place was not posted ({result.get('error')}).")
+
+    async def follow_once(self) -> None:
+        """One poll of each followed work: its new outputs are posted; a terminal ends it."""
+        for ref, (conversation_id, since) in list(self.follows.items()):
+            if time.monotonic() - since > FOLLOW_MAX_SEC:
+                self.follows.pop(ref, None)
+                self.api.log("warning", "b2 bridge: a work of the place gave no end in time; it is no longer followed.")
+                continue
+            try:
+                response = await self._host("GET", f"/presence/work/{ref}")
+                answer = response.json()
+            except (httpx.HTTPError, ValueError):
+                continue  # the host is busy or restarting: the next poll asks again
+            if not isinstance(answer, dict):
+                continue
+            if response.status_code >= 400:
+                self.follows.pop(ref, None)
+                self.api.log(
+                    "warning", f"b2 bridge: a work of the place cannot be read ({answer.get('code') or response.status_code})."
+                )
+                continue
+            terminal = response.status_code != 202 and str(answer.get("status") or "") != "pending"
+            if terminal:
+                self.follows.pop(ref, None)
+                self.remember(f"done:{ref}")
+            await self.take_answer(answer, conversation_id)
+
+    async def follow(self) -> None:
+        """The follower: polls the followed work of the place until the skill is unloaded."""
+        while not self.closed:
+            if self.follows:
+                try:
+                    await self.follow_once()
+                except Exception as exc:  # one bad answer never stops the follower
+                    self.api.log("warning", f"b2 bridge: following the place's work failed ({type(exc).__name__}).")
+            await asyncio.sleep(FOLLOW_SEC)
 
     async def tell_place_closed(self) -> None:
         """Owners learn, at most once an hour, that correspondents and groups cannot reach
@@ -659,6 +746,8 @@ class Runtime:
     async def run(self) -> None:
         """The supervised task: reads the node's events until the skill is unloaded."""
         self.loop = asyncio.get_running_loop()
+        if self.follower is None or self.follower.done():
+            self.follower = asyncio.create_task(self.follow())
         while not self.closed:
             settings = self.settings()
             try:

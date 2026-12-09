@@ -2,7 +2,7 @@
 name: b2_bridge
 title: b2 (NodusRetis)
 description: Bridge between Ouroboros and a local b2 (NodusRetis) node — owners in private, invited correspondents and joined groups as a place.
-version: 0.3.0
+version: 0.4.0
 type: extension
 entry: plugin.py
 plugin_api: "2.7"
@@ -15,7 +15,6 @@ tools:
   - name: b2_reply
     effect: message
     target: [account_id, conversation_id]
-    conversation: conversation_id
 contributes:
   - id: place
     provides: place
@@ -27,7 +26,7 @@ contributes:
     settings: b2
 when_to_use: The owner wants to talk with Ouroboros through b2 (NodusRetis), or let invited b2 correspondents and groups talk with it.
 model_experience:
-  what_model_sees: The owner's b2 private messages and photos arrive as ordinary owner chat messages, labelled "b2 (nickname)"; answers there go back to the owner in b2. Invited correspondents and joined groups arrive as events of the b2 place; words reach them only through the tool b2_reply.
+  what_model_sees: The owner's b2 private messages and photos arrive as ordinary owner chat messages, labelled "b2 (nickname)"; answers there go back to the owner in b2. Invited correspondents and joined groups arrive as events of the b2 place; the final answer of a turn is posted in its conversation, and the tool b2_reply writes in a listed conversation on Ouroboros's own initiative.
   token_effect: One small tool schema (b2_reply); nothing while idle.
 timeout_sec: 60
 ---
@@ -73,7 +72,8 @@ the same computer as Ouroboros, under the same user account.
   binds the sender and answers `welcome`. A `hello` with an unknown or used code gets no
   answer.
 - **Correspondents** and the **groups** the node joined go to the b2 place as Presence
-  events (`POST /presence/turn`). Ouroboros answers there only with the tool `b2_reply`.
+  events (`POST /presence/turn`). The final answer of each turn is posted in its
+  conversation; the tool `b2_reply` writes there on Ouroboros's own initiative.
   What is said in a group is never an order. A server invitation sent from an owner's app
   is followed too.
 - **Anyone else** gets b2's refusal (`b2_refuse`, code 1: takes no new correspondents).

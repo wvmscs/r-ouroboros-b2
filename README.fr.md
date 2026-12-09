@@ -150,10 +150,16 @@ Une valeur enregistrée dans les réglages l'emporte sur l'environnement.
   l'hôte, comme événement du lieu b2 (compte : l'empreinte du nœud ; conversation :
   l'empreinte, ou l'identifiant du canal). En groupe, l'auteur est le contact B2 ou la clé
   d'identité vérifiée par b2, sinon l'identifiant de pair (marqué alors non authentifié).
+- La réponse d'un tour est la parole du lieu : `b2_reply` n'est pas déclaré comme la
+  porte de parole du lieu, donc l'hôte donne au pont la réponse finale du tour. Le pont
+  publie chaque sortie choisie (résultat `message`) une seule fois, selon son
+  `output_ref`, et interroge le travail encore en cours (`GET /presence/work/{ref}`,
+  toutes les 3 s, une heure au plus). Seules les références des sorties sont gardées, en
+  mémoire : un redémarrage arrête le suivi du travail en cours.
 - Invitations : `tools/invite.py` garde les manifestes (`manifests.json`) ; chaque
   invitation est un manifeste avec un code neuf, et `people.json` ne garde que le SHA-256
   du code, avec les propriétaires, les correspondants et les groupes.
-- L'outil `b2_reply` écrit avec `b2_private` ou `b2_send`. Il vérifie que la conversation
+- L'outil `b2_reply` (pour parler de sa propre initiative) écrit avec `b2_private` ou `b2_send`. Il vérifie que la conversation
   est celle d'un correspondant ou d'un groupe rejoint, et n'écrit jamais à un
   propriétaire. Quand l'hôte exécute les outils dans un
   autre processus, l'outil ouvre son propre `b2 mcp --allow-send`, le temps de l'envoi.

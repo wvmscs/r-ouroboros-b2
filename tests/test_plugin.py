@@ -25,6 +25,10 @@ class Host:
 
     def __init__(self):
         self.injected, self.status, self.turns, self.turn_status = [], [202], [], [202]
+        # What a taken turn answers (one per turn, the last kept), and each work's polls.
+        self.turn_answers: list[dict] = [{}]
+        self.works: dict[str, list[tuple[int, dict]]] = {}
+        self.polled: list[str] = []
         host = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -33,6 +37,16 @@ class Host:
 
             def do_GET(self):
                 assert self.headers["X-Skill-Token"] == "token"
+                if self.path.startswith("/presence/work/"):
+                    ref = self.path.rsplit("/", 1)[1]
+                    host.polled.append(ref)
+                    polls = host.works.get(ref) or [(404, {"code": "unknown"})]
+                    code, answer = polls.pop(0) if len(polls) > 1 else polls[0]
+                    self.send_response(code)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps(answer).encode())
+                    return
                 self.send_response(200 if self.path == "/identity" else 404)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -46,7 +60,9 @@ class Host:
                     code = queue.pop(0) if len(queue) > 1 else queue[0]
                     if code < 300:
                         host.turns.append(body)
-                    answer = {"disposition": "retry", "retry_after": 0.1} if code == 429 else {}
+                    answers = host.turn_answers
+                    taken = answers.pop(0) if len(answers) > 1 else answers[0]
+                    answer = {"disposition": "retry", "retry_after": 0.1} if code == 429 else (taken if code < 300 else {})
                     self.send_response(code)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
@@ -128,6 +144,7 @@ def node(tmp_path, monkeypatch):
     monkeypatch.setattr(plugin, "EVENTS_WAIT_MS", 300)
     monkeypatch.setattr(plugin, "IDLE_SEC", 0.2)
     monkeypatch.setattr(plugin, "HOST_WAIT_SEC", 0.2)
+    monkeypatch.setattr(plugin, "FOLLOW_SEC", 0.1)
     command = tmp_path / "b2"
     command.write_text(f'#!/bin/sh\nexec {sys.executable} {FAKE} "$@"\n')
     command.chmod(0o755)
@@ -584,6 +601,88 @@ def test_a_private_message_from_a_location_channel_is_ignored_not_refused(node):
         assert node.refused() == [] and node.host.turns == [] and node.host.injected == []
         assert sum("location channel" in m for _, m in api.logs) == 1
         assert not any("refused someone" in m or "coucou" in m for _, m in api.logs)
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
+def test_the_final_answer_of_a_turn_is_posted_in_its_conversation(node):
+    """No door is declared: the turn's selected output is the place's speech, posted once."""
+
+    async def run():
+        bind(node.state, [FRIEND], ["#club"])
+        store.save_cursor(node.state, 0)
+        node.host.turn_answers = [
+            {"ok": True, "status": "completed", "outcome": "message", "text": "Bonjour !", "output_ref": "o1", "turn_ref": "t1"},
+            {"ok": True, "status": "completed", "outcome": "silent", "text": "", "turn_ref": "t2"},
+        ]
+        node.append(message(1, "#club", "@Ouroboros salut", kind="channel"), message(2, FRIEND, "rien"))
+        api, task = start(node)
+        await until(lambda: store.load_cursor(node.state) == 2)
+        await until(lambda: node.sent() == [{"channel": "#club", "text": "Bonjour !"}])
+        await asyncio.sleep(0.3)
+        assert node.sent() == [{"channel": "#club", "text": "Bonjour !"}]
+        assert not any("Bonjour" in m or "salut" in m for _, m in api.logs)
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
+def test_a_running_turn_is_followed_and_each_output_posted_once(node):
+    async def run():
+        bind(node.state, [FRIEND])
+        store.save_cursor(node.state, 0)
+        node.host.turn_answers = [
+            {
+                "ok": True,
+                "status": "continuing",
+                "outcome": "deferred",
+                "text": "",
+                "output_ref": "",
+                "turn_ref": "t1",
+                "continuation_ref": "t1",
+                "continuation_version": 2,
+            }
+        ]
+        first = {"output_ref": "o1", "outcome": "message", "text": "Je regarde."}
+        node.host.works["t1"] = [
+            (202, {"status": "pending", "outputs": []}),
+            (202, {"status": "pending", "outputs": [first]}),
+            (
+                200,
+                {
+                    "status": "completed",
+                    "outcome": "message",
+                    "text": "**[public] Voilà.**",
+                    "output_ref": "o2",
+                    "outputs": [first],
+                    "child_work_ref": "",
+                },
+            ),
+        ]
+        node.append(message(1, FRIEND, "une question"))
+        api, task = start(node)
+        await until(lambda: len(node.sent()) == 2)
+        assert node.sent() == [{"to": FRIEND, "text": "Je regarde."}, {"to": FRIEND, "text": "**Voilà.**"}]
+        polls = len(node.host.polled)
+        await asyncio.sleep(0.4)
+        assert len(node.host.polled) == polls and len(node.sent()) == 2  # a terminal is not polled again
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
+def test_a_child_work_is_followed_too(node):
+    async def run():
+        bind(node.state, [FRIEND])
+        store.save_cursor(node.state, 0)
+        node.host.turn_answers = [
+            {"ok": True, "status": "completed", "outcome": "deferred", "text": "", "turn_ref": "t1", "work_ref": "w1"}
+        ]
+        node.host.works["w1"] = [(200, {"status": "completed", "outcome": "message", "text": "Fini.", "output_ref": "o9"})]
+        node.append(message(1, FRIEND, "longue tâche"))
+        api, task = start(node)
+        await until(lambda: node.sent() == [{"to": FRIEND, "text": "Fini."}])
         await stop(api, task)
 
     asyncio.run(run())

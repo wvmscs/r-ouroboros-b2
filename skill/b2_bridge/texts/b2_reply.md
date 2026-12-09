@@ -1,4 +1,4 @@
-Write a message in a conversation of the b2 place: a listed correspondent (fingerprint) or a listed group (srv:<server>/<channel>, #name, geo:<hash>). Use the conversation_id of the event you answer. This tool is the only way to answer in b2: an answer written without it reaches nobody.
+Write a message in a conversation of the b2 place: a listed correspondent (fingerprint) or a listed group (srv:<server>/<channel>, #name, geo:<hash>). Your final answer to an event of the b2 place is posted for you in that event's conversation: do not call this tool to answer it, or your words are posted twice. Use this tool only to write, on your own initiative, in a listed conversation.
 
 Write in the language of the message you answer, whatever language your instructions or your earlier messages use. Write briefly and precisely, unless you are asked for more.
 

@@ -144,10 +144,15 @@ A value saved in the settings wins over the environment.
   as an event of the b2 place (account: the node's fingerprint; conversation: the
   fingerprint, or the channel id). In a group the author is the B2 contact or the
   identity key that b2 verified, else the peer id (then marked not authenticated).
+- The answer of a turn is the place's speech: `b2_reply` is not declared as the place's
+  message door, so the host offers the turn's final answer to the bridge. The bridge
+  posts each selected output (outcome `message`) once, by its `output_ref`, and polls
+  work still running (`GET /presence/work/{ref}`, every 3 s, one hour at most). Only the
+  output references are kept, in memory: a restart stops following work in progress.
 - Invitations: `tools/invite.py` keeps the manifests (`manifests.json`); each invitation
   is a manifest with a fresh code, and `people.json` keeps only the code's SHA-256, with
   the owners, correspondents and groups.
-- The tool `b2_reply` writes with `b2_private` or `b2_send`. It checks the conversation
+- The tool `b2_reply` (for speaking on Ouroboros's own initiative) writes with `b2_private` or `b2_send`. It checks the conversation
   is a correspondent's or a joined group's, and never writes to an owner. Where the host runs tools in another process,
   the tool opens its own short `b2 mcp --allow-send` for the send.
 
