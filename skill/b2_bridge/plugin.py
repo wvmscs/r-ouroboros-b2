@@ -553,6 +553,8 @@ class Runtime:
         people = self.people()
         if target in self.owners(settings, people) or not self.admission(people).admits(kind, target):
             return {"ok": False, "error": "This conversation is not a listed correspondent or group of the b2 place."}
+        # The public mark belongs to an owner's order only: an answer of the place never shows it.
+        text = commands.public(text) or text
         try:
             tool, arguments = presence.send_arguments(target, text)
         except ValueError as exc:

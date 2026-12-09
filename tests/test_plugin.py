@@ -395,6 +395,8 @@ def test_the_tool_sends_alone_where_the_poller_does_not_run(node):
     assert answer["ok"] and node.sent() == [{"to": FRIEND, "text": "salut"}]
     wrong = json.loads(api.tools["b2_reply"](None, conversation_id=FRIEND, text="non", account_id=OTHER))
     assert not wrong["ok"]
+    marked = json.loads(api.tools["b2_reply"](None, conversation_id=FRIEND, text="**[public] Bonjour !**"))
+    assert marked["ok"] and node.sent()[-1] == {"to": FRIEND, "text": "**Bonjour !**"}
 
 
 SIGNED = {"manifest": {"name": "Ouroboros", "relays": ["wss://relay.example"]}, "sig": "ab"}
