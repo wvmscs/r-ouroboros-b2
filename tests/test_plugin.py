@@ -571,3 +571,19 @@ def test_groups_are_named_as_the_owner_writes_them(node):
         await stop(api, task)
 
     asyncio.run(run())
+
+
+def test_a_private_message_from_a_location_channel_is_ignored_not_refused(node):
+    """b2_refuse works only on a b2 private session: a geo:<hash>/<key> author is left unanswered."""
+
+    async def run():
+        store.save_cursor(node.state, 0)
+        node.append(message(1, "geo:u0abc/" + "ab" * 32, "coucou"))
+        api, task = start(node)
+        await until(lambda: store.load_cursor(node.state) == 1)
+        assert node.refused() == [] and node.host.turns == [] and node.host.injected == []
+        assert sum("location channel" in m for _, m in api.logs) == 1
+        assert not any("refused someone" in m or "coucou" in m for _, m in api.logs)
+        await stop(api, task)
+
+    asyncio.run(run())

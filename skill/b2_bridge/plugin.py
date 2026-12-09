@@ -245,10 +245,16 @@ class Runtime:
         correspondents). The model is not called; the node forgets the conversation."""
         _, peer = presence.conversation_of(event)
         self.ignored_private += 1
+        if not peer:
+            # A private message from a location channel (geo:<hash>/<key>): b2_refuse works only on a
+            # b2 private session, so it is left unanswered.
+            self.api.log("info", "b2 bridge: ignored a private message from a location channel (b2 cannot refuse it).")
+            return
         try:
             await client.call("b2_refuse", {"peer": peer, "code": 1})
-        except B2ToolError:
-            pass
+        except B2ToolError as exc:
+            self.api.log("warning", f"b2 bridge: b2 did not refuse someone not invited ({peer[:8]}…): {type(exc).__name__}.")
+            return
         now = time.monotonic()
         if now - self.refused_logged.get(peer, -3600.0) >= 3600:
             self.refused_logged[peer] = now
