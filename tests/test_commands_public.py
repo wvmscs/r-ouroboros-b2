@@ -19,3 +19,7 @@ def test_the_reply_tool_says_what_stays_private():
     text = commands.reply_tool_description()
     assert "only way to answer in b2" in text
     assert "BIBLE.md" in text and "Never speak of how you work inside" in text
+
+
+def test_the_reply_tool_asks_for_the_language_of_the_message():
+    assert "language of the message you answer" in commands.reply_tool_description()
