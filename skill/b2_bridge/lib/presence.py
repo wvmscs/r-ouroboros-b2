@@ -18,6 +18,15 @@ from .bridge import is_events_lost, normalise_fingerprint  # noqa: F401  (re-exp
 PROVIDER = "b2"
 # A b2 identity key, a server channel and a plain channel, as b2 mcp writes them.
 _KEY = re.compile(r"^[0-9a-f]{64}$")
+# The node's own fingerprint in `b2_status` is the short form b2 shows to people: 32 hex
+# digits in groups of four ("ABCD EF01 ..."). The full 64-digit form is taken too.
+_NODE_ID = re.compile(r"^[0-9a-f]{32}(?:[0-9a-f]{32})?$")
+
+
+def node_id(value: Any) -> str:
+    """The node's fingerprint in lower case, without spaces or colons; "" when it is not one."""
+    text = re.sub(r"[\s:]+", "", str(value or "")).lower()
+    return text if _NODE_ID.match(text) else ""
 
 
 @dataclass(frozen=True)
@@ -32,7 +41,7 @@ class Node:
 def node_of(status: Any) -> Node | None:
     if not isinstance(status, dict):
         return None
-    fingerprint = normalise_fingerprint(status.get("fingerprint"))
+    fingerprint = node_id(status.get("fingerprint"))
     if not fingerprint:
         return None
     return Node(

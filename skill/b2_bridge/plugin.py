@@ -544,7 +544,7 @@ class Runtime:
         node = self.node
         if client is not None:
             node = presence.node_of(await client.call("b2_status", {}))
-        if account_id and (node is None or bridge.normalise_fingerprint(account_id) != node.fingerprint):
+        if account_id and (node is None or presence.node_id(account_id) != node.fingerprint):
             return {"ok": False, "error": "account_id is not this b2 node."}
         settings = self.settings()
         target = conversation_id.strip()

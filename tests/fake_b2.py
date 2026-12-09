@@ -58,7 +58,8 @@ def events(args):
         time.sleep(0.1)
 
 
-NODE = {"fingerprint": "12" * 32, "identity_key": "34" * 32, "nickname": "Ouroboros"}
+# As b2 writes it: the short form, 32 hex digits in groups of four.
+NODE = {"fingerprint": " ".join(["1212"] * 8), "identity_key": "34" * 32, "nickname": "Ouroboros"}
 
 
 def record(line):

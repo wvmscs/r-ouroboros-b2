@@ -391,7 +391,7 @@ def test_the_tool_sends_alone_where_the_poller_does_not_run(node):
     bind(node.state, [FRIEND])
     api = Api(node.state)
     plugin.register(api)  # no poller started in this "process"
-    answer = json.loads(api.tools["b2_reply"](None, conversation_id=FRIEND.upper(), text="salut", account_id="12" * 32))
+    answer = json.loads(api.tools["b2_reply"](None, conversation_id=FRIEND.upper(), text="salut", account_id="12" * 16))
     assert answer["ok"] and node.sent() == [{"to": FRIEND, "text": "salut"}]
     wrong = json.loads(api.tools["b2_reply"](None, conversation_id=FRIEND, text="non", account_id=OTHER))
     assert not wrong["ok"]

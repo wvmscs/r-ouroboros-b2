@@ -72,3 +72,11 @@ def test_only_the_owners_server_invitations_are_followed():
     assert bridge.owner_server_invitation(item, {OWNER}) == ("s9", "b2://x")
     assert bridge.owner_server_invitation({**item, "from": FRIEND}, {OWNER}) is None
     assert bridge.owner_server_invitation({**item, "link": ""}, {OWNER}) is None
+
+
+def test_node_of_takes_the_short_fingerprint_b2_status_gives():
+    # b2_status writes the node's fingerprint as 32 hex digits in groups of four.
+    node = presence.node_of({"fingerprint": "ABCD EF01 2345 6789 ABCD EF01 2345 6789", "nickname": "Ouroboros"})
+    assert node is not None and node.fingerprint == "abcdef0123456789" * 2
+    assert presence.node_of({"fingerprint": "12" * 32}).fingerprint == "12" * 32
+    assert presence.node_of({"fingerprint": "not one"}) is None
