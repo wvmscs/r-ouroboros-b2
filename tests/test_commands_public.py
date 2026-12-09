@@ -13,3 +13,9 @@ def test_the_public_mark_is_found_in_markdown():
     assert commands.public("> [public] Bonjour") == "Bonjour"
     assert commands.public("Voici [public] Bonjour") is None
     assert commands.public("Résumé privé") is None
+
+
+def test_the_reply_tool_says_what_stays_private():
+    text = commands.reply_tool_description()
+    assert "only way to answer in b2" in text
+    assert "BIBLE.md" in text and "Never speak of how you work inside" in text

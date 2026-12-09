@@ -51,6 +51,11 @@ SERVER_LINK = "nodusretis://server"
 CHANNEL_LINK = "nodusretis://channel"
 
 
+def reply_tool_description() -> str:
+    """What the model reads about `b2_reply`: `texts/b2_reply.md`, read when the skill loads."""
+    return (TEXTS_DIR / "b2_reply.md").read_text(encoding="utf-8").strip()
+
+
 def texts(language: str) -> dict[str, str]:
     """The answers in `language` (fr or en), English for a missing key."""
 

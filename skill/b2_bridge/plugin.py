@@ -755,11 +755,7 @@ def register(api) -> None:
     api.register_tool(
         "b2_reply",
         runtime.reply_tool,
-        description=(
-            "Write a message in a conversation of the b2 place: a listed correspondent (fingerprint) or a listed "
-            "group (srv:<server>/<channel>, #name, geo:<hash>). Use the conversation_id of the event you answer. "
-            "This tool is the only way to answer in b2: an answer written without it reaches nobody."
-        ),
+        description=commands.reply_tool_description(),
         schema={
             "type": "object",
             "properties": {
