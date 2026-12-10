@@ -133,6 +133,19 @@ def owner_file(event: dict[str, Any], owners: Collection[str]) -> OwnerFile | No
     )
 
 
+def owner_server_invitation(event: dict[str, Any], owners: Collection[str]) -> tuple[str, str] | None:
+    """(server, link) of a server invitation one of the `owners` sent the node; None otherwise.
+    b2 proves the sender (`from`); an invitation from anyone else is never followed."""
+    if event.get("event") != "server_invitation":
+        return None
+    if normalise_fingerprint(event.get("from")) not in owners:
+        return None
+    server, link = str(event.get("server") or "").strip(), str(event.get("link") or "").strip()
+    if not server or not link or any(c.isspace() for c in server + link):
+        return None
+    return server, link
+
+
 def dialog(text: str) -> dict | None:
     """The JSON of a dialogue line, or None when `text` is not one."""
     body = text.strip()

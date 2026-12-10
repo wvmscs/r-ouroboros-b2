@@ -17,11 +17,14 @@ SETTINGS_FILE = "settings.json"
 CURSOR_FILE = "cursor.json"
 DEFAULT_COMMAND = "b2"
 DEFAULT_NAME = "Ouroboros"
+DEFAULT_LANGUAGE = "fr"
+LANGUAGES = ("fr", "en")
+DEFAULT_OWNER_MARK = "👑"
 
 
 @dataclass(frozen=True)
 class Settings:
-    # The owner's b2 fingerprints, one per device (64 hexadecimal characters). Empty: the bridge waits.
+    # Owners set by hand (b2 fingerprints), besides those bound by invitation. Default: none.
     owners: frozenset[str] = frozenset()
     # The b2 program. Default: `b2`, found in the PATH.
     command: str = DEFAULT_COMMAND
@@ -29,14 +32,21 @@ class Settings:
     home: str = ""
     # The service's name, as in its b2 invitation. Default: Ouroboros.
     name: str = DEFAULT_NAME
-
-    @property
-    def ready(self) -> bool:
-        return bool(self.owners)
+    # The language of the bridge's own answers (commands): fr or en. Default: fr.
+    language: str = DEFAULT_LANGUAGE
+    # After the name in the welcome of an owner. Default: 👑 ("" for none).
+    owner_mark: str = DEFAULT_OWNER_MARK
 
     def form(self) -> dict[str, str]:
         """The values the settings form shows."""
-        return {"owners": " ".join(sorted(self.owners)), "command": self.command, "home": self.home, "name": self.name}
+        return {
+            "owners": " ".join(sorted(self.owners)),
+            "command": self.command,
+            "home": self.home,
+            "name": self.name,
+            "language": self.language,
+            "owner_mark": self.owner_mark,
+        }
 
 
 def _read_json(path: pathlib.Path) -> dict[str, Any]:
@@ -56,17 +66,24 @@ def _write_json(path: pathlib.Path, value: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def _language(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    return text if text in LANGUAGES else DEFAULT_LANGUAGE
+
+
 def load_settings(state_dir: pathlib.Path) -> Settings:
     raw = _read_json(state_dir / SETTINGS_FILE)
     # The environment fills what the form left empty (a server started by a service unit).
     try:
         owners = parse_owners(raw.get("owners") or os.environ.get("B2_BRIDGE_OWNERS", ""))
     except ValueError:
-        owners = frozenset()  # a wrong list hears nobody
+        owners = frozenset()  # a wrong list names nobody
     command = str(raw.get("command") or os.environ.get("B2_BRIDGE_COMMAND", "") or DEFAULT_COMMAND).strip()
     home = str(raw.get("home") or os.environ.get("B2_BRIDGE_HOME", "") or "").strip()
     name = str(raw.get("name") or os.environ.get("B2_BRIDGE_NAME", "") or DEFAULT_NAME).strip()
-    return Settings(owners=owners, command=command, home=home, name=name)
+    language = _language(raw.get("language") or os.environ.get("B2_BRIDGE_LANGUAGE", ""))
+    mark = raw.get("owner_mark") if "owner_mark" in raw else os.environ.get("B2_BRIDGE_OWNER_MARK", DEFAULT_OWNER_MARK)
+    return Settings(owners=owners, command=command, home=home, name=name, language=language, owner_mark=str(mark).strip())
 
 
 class SettingsError(ValueError):
@@ -84,6 +101,8 @@ def save_settings(state_dir: pathlib.Path, form: dict[str, Any]) -> Settings:
         command=str(form.get("command") or "").strip() or DEFAULT_COMMAND,
         home=str(form.get("home") or "").strip(),
         name=str(form.get("name") or "").strip() or DEFAULT_NAME,
+        language=_language(form.get("language")),
+        owner_mark=str(form.get("owner_mark") if form.get("owner_mark") is not None else DEFAULT_OWNER_MARK).strip(),
     )
     _write_json(state_dir / SETTINGS_FILE, settings.form())
     return settings
