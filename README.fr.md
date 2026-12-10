@@ -57,6 +57,9 @@ Pour `/groupe`, un serveur se désigne par son nom (casse libre) ou le début de
 identifiant (4 caractères au moins) ; un nom avec des espaces va entre guillemets. Le canal
 peut être omis quand le serveur n'en a qu'un. Un canal simple se désigne par `#nom` : un
 canal public où le nœud n'est pas encore est d'abord rejoint, comme avec `/joindre #nom`.
+Un nom proche d'un groupe connu (une lettre de différence, deux lettres inversées, `o` pour
+`0`, ou un lieu avec une lettre qu'aucun geohash n'a) n'est ni rejoint ni commandé : le pont
+donne le nom connu et la commande à renvoyer. `/quitter` fait de même.
 L'ordre va à Ouroboros comme un message du propriétaire. Sa réponse revient au
 propriétaire en privé. Elle n'est publiée dans le canal que si l'ordre demande d'y dire,
 d'y répondre ou de s'y présenter : Ouroboros la commence alors par `[public]`, et le pont

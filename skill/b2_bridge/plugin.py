@@ -408,7 +408,9 @@ class Runtime:
         people = self.people()
         group = people.find_group(word) or people.find_group(commands.channel_of(word)) or people.find_group(f"srv:{word}")
         if group is None:
-            return commands.say(words, "leave_unknown")
+            names = await self.known_names(client, people)
+            near = commands.near_names(word, names)
+            return commands.unknown_group(words, "leave_unknown", word, near, "retry_leave")
         group_id = str(group["id"])
         try:
             if group_id.startswith("srv:") and "/" not in group_id:
@@ -435,6 +437,15 @@ class Runtime:
         people = self.people()
         if group_word.startswith(("#", "geo:")):
             group = people.find_group(group_word)
+            if group is None:
+                # A name close to a known group is a typing slip (geo:uo for geo:u0): the
+                # owner is told, nothing is joined nor ordered.
+                near = commands.near_names(group_word, await self.known_names(client, people))
+                if near or commands.bad_geohash(group_word):
+                    answer = commands.unknown_group(words, "order_unknown", group_word, near, "retry_order", order=text)
+                    if near and group_word.startswith("#"):
+                        answer += "\n" + commands.say(words, "order_new_channel", name=group_word)
+                    return answer
             if group is None and group_word.startswith("#"):
                 # A public plain channel the node is not in: it joins first, as `/joindre #name`.
                 note = await self.join(client, owner, group_word, words)
@@ -452,7 +463,12 @@ class Runtime:
                 return commands.say(words, "order_failed", reason=str(exc)[:200])
             group = self.find_server(people, group_word) or self.find_server_by_b2_name(people, servers, group_word)
             if group is None:
-                return commands.say(words, "order_unknown", name=group_word)
+                typed = f"{group_word}#{channel_name}" if channel_name else group_word
+                names = commands.group_names(people, servers, with_servers=True)
+                near = commands.near_names(typed, names) or [
+                    f"{n}#{channel_name}" if channel_name and "#" not in n else n for n in commands.near_names(group_word, names)
+                ]
+                return commands.unknown_group(words, "order_unknown", typed, near, "retry_order", order=text)
             server_id = str(group["id"])[4:]
             label = commands.server_name(servers, server_id) or str(group.get("name") or group["id"])
             channels = commands.server_channels(servers, server_id)
@@ -466,6 +482,17 @@ class Runtime:
         frame = commands.say(words, "order_frame", name=name, conversation=conversation, order=text)
         await self.inject(bridge.inject_payload(bridge.OwnerMessage(owner, "", frame, "", 0)))
         return ""
+
+    async def known_names(self, client: McpClient, people: People) -> list[str]:
+        """The group names of `/groupes`, and each server's own name; without the servers'
+        names when b2 cannot give them now."""
+        servers = None
+        if any(str(g.get("id")).startswith("srv:") for g in people.groups):
+            try:
+                servers = await client.call("b2_servers", {})
+            except B2ToolError:
+                servers = None
+        return commands.group_names(people, servers, with_servers=True)
 
     @staticmethod
     def find_server(people: People, word: str) -> dict[str, Any] | None:

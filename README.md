@@ -52,7 +52,10 @@ The bridge runs them itself, never the model. Its answers are in `skill/b2_bridg
 For `/groupe`, a server is named by its name (any case) or the start of its id (4
 characters at least); a name with spaces goes between quotes. The channel may be left out
 when the server has only one. A plain channel is named `#name`: a public channel the node is
-not in yet is joined first, as with `/joindre #name`. The order goes to Ouroboros as a
+not in yet is joined first, as with `/joindre #name`. A name close to a known group (one
+letter off, two letters swapped, `o` for `0`, or a location with a letter no geohash has)
+is neither joined nor ordered: the bridge gives the known name and the command to send
+again. `/quitter` does the same. The order goes to Ouroboros as a
 message of the owner. Its answer comes back to the owner in private. It is posted in the
 channel only when the order asks to say, answer or introduce something there: Ouroboros then
 starts it with `[public]`, and the bridge posts the text after it. The owner gets, in

@@ -178,8 +178,14 @@ def groups(people: People, words: dict[str, str], servers: Any = None) -> str:
     b2 gives them now; `servers` is the answer of `b2_servers`, when it could be read)."""
     if not people.groups:
         return say(words, "groups_empty")
+    return "\n".join([say(words, "groups_header"), *group_names(people, servers)])
+
+
+def group_names(people: People, servers: Any = None, with_servers: bool = False) -> list[str]:
+    """The names of `/groupes`, in its order; with `with_servers`, each server's own name
+    too (the owner may write it alone)."""
     names = dict(server_names(servers))
-    lines = [say(words, "groups_header")]
+    lines: list[str] = []
     for group in people.groups:
         group_id = str(group.get("id"))
         if not group_id.startswith("srv:"):
@@ -190,10 +196,71 @@ def groups(people: People, words: dict[str, str], servers: Any = None) -> str:
         if not name or name in (group_id, server_id):
             name = server_id[:8]
         channels = server_channels(servers, server_id)
-        if not channels:
+        if not channels or with_servers:
             lines.append(name)
         lines += [f"{name}#{label.lstrip('#')}" for _, label in channels]
-    return "\n".join(lines)
+    return lines
+
+
+# The letters of a geohash: no a, i, l nor o.
+GEOHASH = frozenset("0123456789bcdefghjkmnpqrstuvwxyz")
+# Letters often typed for a digit: o for 0, l and i for 1.
+_LOOKALIKE = str.maketrans({"o": "0", "l": "1", "i": "1"})
+
+
+def bad_geohash(word: str) -> bool:
+    """True when `word` is a location channel whose hash holds a letter no geohash has."""
+    channel = channel_of(word)
+    if not channel.startswith("geo:"):
+        return False
+    hash_ = channel[4:]
+    return not hash_ or any(c not in GEOHASH for c in hash_)
+
+
+def near_names(word: str, names: list[str], most: int = 3) -> list[str]:
+    """The known names close to `word`, which is none of them: the same once case, a
+    leading `#` before `geo:` and look-alike letters (o/0, l/1, i/1) are set aside, or one
+    letter added, removed or changed, or two letters side by side swapped."""
+
+    def key(text: str) -> str:
+        return channel_of(text).lower().translate(_LOOKALIKE)
+
+    wanted = channel_of(word).lower()
+    found: list[str] = []
+    for name in names:
+        lowered = channel_of(name).lower()
+        if lowered == wanted or name in found:
+            continue
+        if key(name) == key(word) or _one_edit(lowered, wanted):
+            found.append(name)
+    return found[:most]
+
+
+def _one_edit(a: str, b: str) -> bool:
+    """True when `a` and `b` differ by one letter added, removed or changed, or by two
+    letters side by side swapped."""
+    if abs(len(a) - len(b)) > 1 or a == b:
+        return False
+    if len(a) == len(b):
+        wrong = [i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y]
+        swapped = len(wrong) == 2 and wrong[1] == wrong[0] + 1 and a[wrong[0]] == b[wrong[1]] and a[wrong[1]] == b[wrong[0]]
+        return len(wrong) == 1 or swapped
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+
+
+def unknown_group(words: dict[str, str], key: str, word: str, near: list[str], retry: str = "", **values: Any) -> str:
+    """The answer for a group the node does not know: the near name and the command to send
+    again (`retry`, a key of `texts`, given `name` and `values`), the near names, a word
+    that cannot be a geohash, or `key` alone."""
+    if len(near) == 1:
+        again = say(words, retry, name=near[0], **values) if retry else ""
+        return say(words, "unknown_near", name=word, near=near[0], again=again).strip()
+    if near:
+        return say(words, "unknown_nears", name=word, near=", ".join(near))
+    if bad_geohash(word):
+        return say(words, "unknown_geohash", name=channel_of(word))
+    return say(words, key, name=word)
 
 
 def channel_of(word: str) -> str:

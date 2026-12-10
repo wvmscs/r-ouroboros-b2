@@ -561,6 +561,30 @@ def test_an_order_for_a_public_channel_joins_it_first(node):
     asyncio.run(run())
 
 
+def test_an_order_for_a_mistyped_group_suggests_the_known_one(node):
+    async def run():
+        bind(node.state, groups=["geo:u0", "#club", "srv:5e7f00aa11bb22cc"])
+        store.save_cursor(node.state, 0)
+        node.append(
+            message(1, OWNER, "/groupe #geo:uo Reste silencieux."),
+            message(2, OWNER, "/groupe #clbu Dis bonjour."),
+            message(3, OWNER, "/groupe Famile#annonces Présente-toi."),
+            message(4, OWNER, "/quitter geo:uo"),
+        )
+        api, task = start(node)
+        await until(lambda: len(node.sent()) == 4)
+        texts = [s["text"] for s in node.sent()]
+        assert texts[0].endswith("/groupe geo:u0 Reste silencieux.")
+        assert "/groupe #club Dis bonjour." in texts[1] and "/joindre #clbu" in texts[1]
+        assert texts[2].endswith("/groupe Famille#annonces Présente-toi.")
+        assert texts[3].endswith("/quitter geo:u0")
+        # Nothing reached Ouroboros and nothing was joined.
+        assert not node.host.injected and not node.joins()
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
 def test_owners_are_told_once_when_the_place_is_not_open(node):
     async def run():
         bind(node.state, [FRIEND])
