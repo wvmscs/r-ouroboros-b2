@@ -57,7 +57,12 @@ review, read every source file. For each change:
    - a test for each new behaviour, without network or model (real-world tests are
      ignored by default);
    - dependencies maintained and not duplicated without reason.
-4. **Repository rules.** Check the change against `AGENTS.md` (language, SPDX header, no
+4. **Settings documentation.** Each setting added or changed is explained where the
+   operator reads it (configuration template, settings table of the docs, `--help`, the
+   help of a form), in plain words: its default value, what it does, when to change it,
+   and an example when the value has a format (a list, JSON, a size). A setting that only
+   the code explains is a finding.
+5. **Repository rules.** Check the change against `AGENTS.md` (language, SPDX header, no
    proposal or feature without a need that was seen).
 
 Do not run model trials. Do not start a workflow. Do not compile on the owner's Mac.
@@ -71,6 +76,8 @@ Write in French, in short sentences (STE style), for the owner:
   what happens when it changes, and the correction (setting, reading at run time, or a
   stated source).
 - **Textes dans le code** : file and line.
+- **Documentation des réglages** : the setting, where its explanation is missing or
+  unclear, and what to write.
 - **État de l'art** : file and line, the gap, the current practice and its source.
 - **À faire** : one action per line, the most serious first.
 
