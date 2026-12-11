@@ -49,8 +49,6 @@ REPLY_TIMEOUT_SEC = 90.0
 ORDER_SEC = 1800.0
 # Least time between two warnings to the owners that the b2 place is not open.
 PLACE_TOLD_SEC = 3600.0
-# Photos only: other files stay in the node (`b2_files`).
-IMAGE_PREFIX = "image/"
 # Presence work of the place: polled every FOLLOW_SEC seconds for its answers, at most
 # FOLLOW_MAX_SEC seconds; the last SPOKEN_KEPT output references are kept to post each once.
 FOLLOW_SEC = 3.0
@@ -190,8 +188,12 @@ class Runtime:
             return
         file = bridge.owner_file(event, owners)
         if file is not None:
-            if not file.mime.startswith(IMAGE_PREFIX):
-                self.api.log("info", "b2 bridge: a file of the owner that is not a photo stays in the node.")
+            if not settings.takes_image(file.mime):
+                self.api.log(
+                    "info",
+                    "b2 bridge: a file of the owner that is not an image the model reads "
+                    "(setting image_types) stays in the node.",
+                )
                 return
             try:
                 whole = await client.call_whole("b2_file", {"id": file.file_id})
@@ -957,6 +959,17 @@ def register(api) -> None:
                             "type": "text",
                             "default": "👑",
                             "help": "Default: 👑. After the name in an owner's welcome. Empty: none.",
+                        },
+                        {
+                            "name": "image_types",
+                            "label": "Image types the model reads",
+                            "type": "text",
+                            "placeholder": "image/png image/jpeg",
+                            "help": (
+                                "Default: empty, every image type goes to the model. What a model reads depends "
+                                "on the model: if it refuses a type (for example image/svg+xml), list only the "
+                                "types it reads, separated by spaces."
+                            ),
                         },
                         {
                             "name": "language",

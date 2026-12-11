@@ -122,6 +122,7 @@ outils garde l'ancien code jusque-là.
 | Nom dans b2 | `Ouroboros` | Le nom dans les invitations et le welcome. |
 | Marque du propriétaire | `👑` | Après le nom pour les propriétaires ; vide pour aucune. |
 | Langue | `fr` | La langue des réponses du pont : `fr` ou `en`. |
+| Types d'image lus par le modèle | vide | Les types d'image donnés au modèle, séparés par des espaces. Vide : tous les types d'image. Ce qu'un modèle lit dépend du modèle : s'il refuse un type (par exemple SVG), listez seulement ceux qu'il lit. |
 
 Un serveur lancé par un service peut les donner par l'environnement :
 
@@ -132,6 +133,8 @@ Un serveur lancé par un service peut les donner par l'environnement :
 # B2_BRIDGE_NAME=Ouroboros             # défaut : Ouroboros
 # B2_BRIDGE_OWNER_MARK=👑              # défaut : 👑
 # B2_BRIDGE_LANGUAGE=fr                # défaut : fr
+# B2_BRIDGE_IMAGE_TYPES=               # défaut : vide, tous les types d'image vont au modèle ;
+#                                      # ex. "image/png image/jpeg" quand le modèle refuse les autres
 ```
 
 Une valeur enregistrée dans les réglages l'emporte sur l'environnement.

@@ -277,6 +277,28 @@ def test_settings_refuse_a_wrong_fingerprint(tmp_path):
     assert saved.command == "b2" and saved.language == "fr" and saved.owner_mark == "👑"
 
 
+def test_the_owner_chooses_the_image_types_the_model_reads(tmp_path, monkeypatch):
+    monkeypatch.delenv("B2_BRIDGE_IMAGE_TYPES", raising=False)
+    every = store.load_settings(tmp_path)
+    assert every.takes_image("image/svg+xml") and every.takes_image("IMAGE/HEIC")
+    assert not every.takes_image("application/pdf") and not every.takes_image("")
+    some = store.save_settings(tmp_path, {"image_types": "image/png, IMAGE/JPEG"})
+    assert some.image_types == {"image/png", "image/jpeg"}
+    assert some.takes_image("image/jpeg") and not some.takes_image("image/svg+xml")
+    assert store.load_settings(tmp_path).image_types == some.image_types
+    monkeypatch.setenv("B2_BRIDGE_IMAGE_TYPES", "image/webp")
+    (tmp_path / store.SETTINGS_FILE).unlink()
+    assert store.load_settings(tmp_path).image_types == {"image/webp"}
+
+
+def test_an_image_block_without_a_type_is_no_image():
+    from b2_bridge.lib.mcp_client import image_of
+
+    typed = {"content": [{"type": "image", "data": "/9j/", "mimeType": "image/jpeg"}]}
+    assert image_of(typed) == {"mime": "image/jpeg", "data": "/9j/"}
+    assert image_of({"content": [{"type": "image", "data": "/9j/"}]}) is None
+
+
 def test_a_message_always_refused_is_left_aside(node, monkeypatch):
     monkeypatch.setattr(plugin, "HOST_TRIES", 3)
 

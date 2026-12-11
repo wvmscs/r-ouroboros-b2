@@ -97,7 +97,8 @@ Nothing of a message, in files or in the logs.
 | Name in b2 | `Ouroboros` | The name in the invitations and the welcome. |
 | Owner mark | `👑` | After the name in an owner's invitation and welcome; empty for none. |
 | Language | `fr` | The language of the bridge's own answers: `fr` or `en` (`texts/`). |
+| Image types the model reads | empty: every image type | The image types given to the host's model, separated by spaces (`image/png image/jpeg`). What a model reads depends on the model: list only its types when it refuses one (for example SVG). Another file stays in the node. |
 
 The environment variables `B2_BRIDGE_OWNERS`, `B2_BRIDGE_COMMAND`, `B2_BRIDGE_HOME`,
-`B2_BRIDGE_NAME`, `B2_BRIDGE_OWNER_MARK` and `B2_BRIDGE_LANGUAGE` fill a setting left
+`B2_BRIDGE_NAME`, `B2_BRIDGE_OWNER_MARK`, `B2_BRIDGE_LANGUAGE` and `B2_BRIDGE_IMAGE_TYPES` fill a setting left
 empty (for a server started by a service unit).
