@@ -116,6 +116,7 @@ old code until then.
 | Name in b2 | `Ouroboros` | The name in the invitations and the welcome. |
 | Owner mark | `👑` | After the name for owners; empty for none. |
 | Language | `fr` | The language of the bridge's answers: `fr` or `en`. |
+| Image types the model reads | empty | The image types given to the model, separated by spaces. Empty: every image type. What a model reads depends on the model: when it refuses a type (for example SVG), list only the types it reads. |
 
 A server started by a service unit can set them in the environment instead:
 
@@ -126,6 +127,8 @@ A server started by a service unit can set them in the environment instead:
 # B2_BRIDGE_NAME=Ouroboros             # default: Ouroboros
 # B2_BRIDGE_OWNER_MARK=👑              # default: 👑
 # B2_BRIDGE_LANGUAGE=fr                # default: fr
+# B2_BRIDGE_IMAGE_TYPES=               # default: empty, every image type goes to the model;
+#                                      # e.g. "image/png image/jpeg" when the model refuses others
 ```
 
 A value saved in the settings wins over the environment.

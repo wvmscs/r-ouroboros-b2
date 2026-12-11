@@ -25,6 +25,11 @@ r-ouroboros-b2: the b2 (NodusRetis) bridge skill for
    node are marked and enabled by an environment variable.
 10. **No GitHub-hosted runner.** CI runs only on the owner's self-hosted runner, and
     never for a fork's pull request.
+11. **No hard-coded assumption about what the project does not control** (what a model reads
+    or accepts, provider behaviour, file types, limits and formats of other programs): it is
+    a setting with a stated default, or the code reads it at run time, or the code states
+    its source and a check fails when it changes; Claude Code runs its agent `code-quality`
+    before each push of code.
 
 ## Commands
 

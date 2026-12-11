@@ -36,6 +36,17 @@ class Settings:
     language: str = DEFAULT_LANGUAGE
     # After the name in the welcome of an owner. Default: 👑 ("" for none).
     owner_mark: str = DEFAULT_OWNER_MARK
+    # The image types the host's model reads (image/png…). Empty: every image type.
+    image_types: frozenset[str] = frozenset()
+
+    def takes_image(self, mime: str) -> bool:
+        """True when an image of this type goes to the host's model. A file without a type
+        is never an image."""
+        mime = mime.strip().lower()
+        # The top-level media type "image" (RFC 2046, registered at IANA).
+        if not mime.startswith("image/"):
+            return False
+        return not self.image_types or mime in self.image_types
 
     def form(self) -> dict[str, str]:
         """The values the settings form shows."""
@@ -46,6 +57,7 @@ class Settings:
             "name": self.name,
             "language": self.language,
             "owner_mark": self.owner_mark,
+            "image_types": " ".join(sorted(self.image_types)),
         }
 
 
@@ -66,6 +78,12 @@ def _write_json(path: pathlib.Path, value: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def _image_types(value: Any) -> frozenset[str]:
+    """Image types written by hand: separated by spaces, commas or lines, in any case."""
+    words = str(value or "").replace(",", " ").split()
+    return frozenset(w.lower() for w in words)
+
+
 def _language(value: Any) -> str:
     text = str(value or "").strip().lower()
     return text if text in LANGUAGES else DEFAULT_LANGUAGE
@@ -83,7 +101,16 @@ def load_settings(state_dir: pathlib.Path) -> Settings:
     name = str(raw.get("name") or os.environ.get("B2_BRIDGE_NAME", "") or DEFAULT_NAME).strip()
     language = _language(raw.get("language") or os.environ.get("B2_BRIDGE_LANGUAGE", ""))
     mark = raw.get("owner_mark") if "owner_mark" in raw else os.environ.get("B2_BRIDGE_OWNER_MARK", DEFAULT_OWNER_MARK)
-    return Settings(owners=owners, command=command, home=home, name=name, language=language, owner_mark=str(mark).strip())
+    image_types = _image_types(raw.get("image_types") or os.environ.get("B2_BRIDGE_IMAGE_TYPES", ""))
+    return Settings(
+        owners=owners,
+        command=command,
+        home=home,
+        name=name,
+        language=language,
+        owner_mark=str(mark).strip(),
+        image_types=image_types,
+    )
 
 
 class SettingsError(ValueError):
@@ -103,6 +130,7 @@ def save_settings(state_dir: pathlib.Path, form: dict[str, Any]) -> Settings:
         name=str(form.get("name") or "").strip() or DEFAULT_NAME,
         language=_language(form.get("language")),
         owner_mark=str(form.get("owner_mark") if form.get("owner_mark") is not None else DEFAULT_OWNER_MARK).strip(),
+        image_types=_image_types(form.get("image_types")),
     )
     _write_json(state_dir / SETTINGS_FILE, settings.form())
     return settings

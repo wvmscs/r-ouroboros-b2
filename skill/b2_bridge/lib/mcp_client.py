@@ -177,9 +177,13 @@ def text_of(result: dict[str, Any]) -> str:
 
 
 def image_of(result: dict[str, Any]) -> dict[str, str] | None:
-    """The image block of a `b2_file` answer: `{"mime", "data"}`, or None."""
+    """The image block of a `b2_file` answer: `{"mime", "data"}`, or None. A block without a
+    type is no image: its type is never guessed."""
     blocks = result.get("content") if isinstance(result.get("content"), list) else []
     for block in blocks:
-        if isinstance(block, dict) and block.get("type") == "image" and block.get("data"):
-            return {"mime": str(block.get("mimeType") or "image/jpeg"), "data": str(block["data"])}
+        if not isinstance(block, dict) or block.get("type") != "image" or not block.get("data"):
+            continue
+        mime = str(block.get("mimeType") or "").strip()
+        if mime:
+            return {"mime": mime, "data": str(block["data"])}
     return None
