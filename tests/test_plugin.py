@@ -270,6 +270,32 @@ def test_a_photo_of_the_owner_goes_in_as_an_image(node):
     asyncio.run(run())
 
 
+def test_an_image_type_the_model_does_not_read_stays_in_the_node(node):
+    async def run():
+        settings = store.load_settings(node.state)
+        form = settings.form() | {"image_types": "image/jpeg"}
+        store.save_settings(node.state, form)
+        store.save_cursor(node.state, 0)
+        node.append(
+            {
+                "event": "file",
+                "seq": 1,
+                "id": "f1",
+                "conversation": {"type": "private", "id": OWNER},
+                "from_nick": "william",
+                "name": "p.png",
+                "mime": "image/png",
+            },
+            message(2, OWNER, "hello"),
+        )
+        api, task = start(node)
+        await until(lambda: len(node.host.injected) == 1 and store.load_cursor(node.state) == 2)
+        assert "image_base64" not in node.host.injected[0]
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
 def test_settings_refuse_a_wrong_fingerprint(tmp_path):
     with pytest.raises(store.SettingsError):
         store.save_settings(tmp_path, {"owners": "william"})

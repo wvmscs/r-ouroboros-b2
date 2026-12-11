@@ -201,8 +201,18 @@ class Runtime:
                 self.api.log("warning", "b2 bridge: a photo of the owner could not be read from the node.")
                 return
             image = image_of(whole)
-            if image is not None:
-                await self.inject(bridge.inject_image_payload(file, image["mime"], image["data"]))
+            if image is None:
+                self.api.log("warning", "b2 bridge: the node gave a photo of the owner without its type: not read.")
+                return
+            # The node's answer gives the type the model gets: the setting applies to it too.
+            if not settings.takes_image(image["mime"]):
+                self.api.log(
+                    "info",
+                    "b2 bridge: a file of the owner that is not an image the model reads "
+                    "(setting image_types) stays in the node.",
+                )
+                return
+            await self.inject(bridge.inject_image_payload(file, image["mime"], image["data"]))
             return
         kind = event.get("event")
         if kind == "server_invitation":

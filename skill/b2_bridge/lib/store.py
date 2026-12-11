@@ -43,6 +43,7 @@ class Settings:
         """True when an image of this type goes to the host's model. A file without a type
         is never an image."""
         mime = mime.strip().lower()
+        # The top-level media type "image" (RFC 2046, registered at IANA).
         if not mime.startswith("image/"):
             return False
         return not self.image_types or mime in self.image_types
