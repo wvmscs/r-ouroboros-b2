@@ -24,6 +24,8 @@ Il suit le modèle d'invitation d'ouroboros-rs.
 - **Les groupes** : un propriétaire fait entrer le nœud dans un serveur ou un canal
   (`/joindre`, ou un lien de serveur collé seul). Ouroboros les lit et y répond ; ce qui
   s'y dit n'est jamais un ordre.
+- Une commande « / » d'un correspondant ou d'un groupe (même après une mention) n'est
+  pas transmise : Ouroboros n'y répond pas.
 - **Tous les autres** reçoivent le refus de b2. Le modèle n'est pas appelé.
 - Il ne garde aucun message : ni sur disque, ni dans les journaux.
 

@@ -22,6 +22,8 @@ It follows the invitation model of ouroboros-rs.
 - **Groups**: an owner brings the node into a server or a channel (`/joindre`, or a server
   link pasted alone). Ouroboros reads them and answers there; what is said there is never
   an order.
+- A `/` command from a correspondent or a group (even after a mention) is not
+  passed on: Ouroboros does not answer it.
 - **Anyone else** gets b2's refusal. The model is not called.
 - It keeps no message: not on disk, not in the logs.
 
