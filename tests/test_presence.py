@@ -90,3 +90,9 @@ def test_a_command_from_a_correspondent_or_a_group_never_reaches_the_place():
     assert place(event("#CLUB", text="@Ouroboros /aide")) is None
     assert place(event(FRIEND, text="/joindre #club", kind="private")) is None
     assert place(event("#CLUB", text="@Ouroboros bonjour")) is not None
+
+
+def test_a_command_after_the_node_s_nickname_with_spaces_is_dropped():
+    assert presence.is_command("@Mon Robot /aide", "Mon Robot")
+    assert presence.is_command("@mon robot#5f6d /aide", "Mon Robot")
+    assert not presence.is_command("@Mon Robot bonjour", "Mon Robot")

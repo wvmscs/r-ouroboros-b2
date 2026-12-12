@@ -106,10 +106,15 @@ def _author(event: dict[str, Any], kind: str, conversation_id: str) -> str:
 _COMMAND = re.compile(r"^(?:@\S+\s+)*/[^\s/]")
 
 
-def is_command(text: str) -> bool:
+def is_command(text: str, nickname: str = "") -> bool:
     """True for words that start with a `/` command (mentions before it ignored). As in
-    ouroboros-rs, only an owner gives commands, in private: from anyone else they are dropped."""
-    return bool(_COMMAND.match(str(text or "").strip()))
+    ouroboros-rs, only an owner gives commands, in private: from anyone else they are dropped.
+    `nickname` is the node's own, read from `b2_status`: b2 lets it hold spaces, so its
+    mention is taken off whole before the other one-word mentions."""
+    words = str(text or "").strip()
+    if nickname:
+        words = re.sub(rf"^@{re.escape(nickname)}(?:#[0-9a-f]+)?\s+", "", words, count=1, flags=re.IGNORECASE)
+    return bool(_COMMAND.match(words))
 
 
 def place_event(event: dict[str, Any], node: Node, owners: Collection[str], admission: Admission) -> dict[str, Any] | None:
@@ -128,7 +133,7 @@ def place_event(event: dict[str, Any], node: Node, owners: Collection[str], admi
     if not admission.admits(kind, conversation_id):
         return None
     text = str(event.get("text") or "").strip()
-    if not text or text.startswith("b2-dialog/1") or is_command(text):
+    if not text or text.startswith("b2-dialog/1") or is_command(text, node.nickname):
         return None
     author = _author(event, kind, conversation_id)
     nickname = str(event.get("from_nick") or "")

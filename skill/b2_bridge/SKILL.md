@@ -65,7 +65,7 @@ the same computer as Ouroboros, under the same user account.
 - **An owner's group order** (`/groupe`) goes to Ouroboros as the owner's message, with
   where its answer goes. The answer comes back to the owner in private; only an answer
   that starts with `[public]` is posted in the channel, by the bridge, and the owner gets
-  the b2 message id and the text, or the node's error. Other slash commands go to Ouroboros.
+  the b2 message id and the text, or the node's error. An owner's other slash commands go to Ouroboros.
 - **Invitations** are made from the manifests the administrator signed once, with a fresh
   one-time code (only its SHA-256 is kept): 24 hours for an owner, 7 days for a
   correspondent. The app opens the invitation and says `hello` with the code; the bridge
@@ -79,6 +79,8 @@ the same computer as Ouroboros, under the same user account.
 - **Anyone else** gets b2's refusal (`b2_refuse`, code 1: takes no new correspondents).
   The model is not called.
 - Dialogue lines (`b2-dialog/1`) never reach the chat.
+- A `/` command from a correspondent or a group, even after a mention, never reaches the
+  place.
 
 ## What it keeps
 
