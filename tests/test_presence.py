@@ -80,3 +80,13 @@ def test_node_of_takes_the_short_fingerprint_b2_status_gives():
     assert node is not None and node.fingerprint == "abcdef0123456789" * 2
     assert presence.node_of({"fingerprint": "12" * 32}).fingerprint == "12" * 32
     assert presence.node_of({"fingerprint": "not one"}) is None
+
+
+def test_a_command_from_a_correspondent_or_a_group_never_reaches_the_place():
+    for text in ("/aide", "  /joindre #club", "@Ouroboros /groupes", "@a @b /inviter x"):
+        assert presence.is_command(text), text
+    for text in ("salut /aide", "a/b", "// commentaire", "@Ouroboros bonjour", "https://x/y"):
+        assert not presence.is_command(text), text
+    assert place(event("#CLUB", text="@Ouroboros /aide")) is None
+    assert place(event(FRIEND, text="/joindre #club", kind="private")) is None
+    assert place(event("#CLUB", text="@Ouroboros bonjour")) is not None

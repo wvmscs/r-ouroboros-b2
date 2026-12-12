@@ -102,10 +102,20 @@ def _author(event: dict[str, Any], kind: str, conversation_id: str) -> str:
     return str(event.get("from_peer") or "")
 
 
+# A leading `/word`, after any leading @mentions: a command, never for a correspondent or a group.
+_COMMAND = re.compile(r"^(?:@\S+\s+)*/[^\s/]")
+
+
+def is_command(text: str) -> bool:
+    """True for words that start with a `/` command (mentions before it ignored). As in
+    ouroboros-rs, only an owner gives commands, in private: from anyone else they are dropped."""
+    return bool(_COMMAND.match(str(text or "").strip()))
+
+
 def place_event(event: dict[str, Any], node: Node, owners: Collection[str], admission: Admission) -> dict[str, Any] | None:
     """The Presence event for a b2 `message` event, or None when it does not go to the place:
     not a message, sent by this node, the owner's private message (owner chat), empty,
-    retracted, folded by the flood protection, or not admitted."""
+    a `/` command, retracted, folded by the flood protection, or not admitted."""
     if event.get("event") != "message" or event.get("outgoing") is True:
         return None
     if event.get("retracted") is True or event.get("hidden") is True or event.get("folded"):
@@ -118,7 +128,7 @@ def place_event(event: dict[str, Any], node: Node, owners: Collection[str], admi
     if not admission.admits(kind, conversation_id):
         return None
     text = str(event.get("text") or "").strip()
-    if not text or text.startswith("b2-dialog/1"):
+    if not text or text.startswith("b2-dialog/1") or is_command(text):
         return None
     author = _author(event, kind, conversation_id)
     nickname = str(event.get("from_nick") or "")
