@@ -83,6 +83,8 @@ def call(name, args):
         return ok({"channel": args.get("channel")})
     if name == "b2_refuse":
         record({"refuse": args.get("peer"), "code": args.get("code")})
+        if os.environ.get("FAKE_B2_REFUSE_FAILS"):
+            return {"content": [{"type": "text", "text": f"no session with {args.get('peer')}"}], "isError": True}
         return ok({"refused": True})
     if name == "b2_leave":
         record({"leave": args.get("channel")})

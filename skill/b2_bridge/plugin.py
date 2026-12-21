@@ -278,12 +278,12 @@ class Runtime:
         try:
             await client.call("b2_refuse", {"peer": peer, "code": 1})
         except B2ToolError as exc:
-            self.api.log("warning", f"b2 bridge: b2 did not refuse someone not invited ({peer[:8]}…): {type(exc).__name__}.")
+            self.api.log("warning", f"b2 bridge: b2 did not refuse someone not invited: {type(exc).__name__}.")
             return
         now = time.monotonic()
         if now - self.refused_logged.get(peer, -3600.0) >= 3600:
             self.refused_logged[peer] = now
-            self.api.log("info", f"b2 bridge: refused someone not invited ({peer[:8]}…).")
+            self.api.log("info", "b2 bridge: refused someone not invited.")
 
     # --- owners' commands -----------------------------------------------------------
 

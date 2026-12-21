@@ -662,6 +662,26 @@ def test_groups_are_named_as_the_owner_writes_them(node):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("refusal_fails", [False, True])
+def test_the_logs_never_name_the_sender_of_a_refused_message(node, monkeypatch, refusal_fails):
+    if refusal_fails:
+        monkeypatch.setenv("FAKE_B2_REFUSE_FAILS", "1")
+
+    async def run():
+        store.save_cursor(node.state, 0)
+        node.append(message(1, OTHER, "inconnu"))
+        api, task = start(node)
+        await until(lambda: store.load_cursor(node.state) == 1)
+        assert node.refused() == [OTHER]
+        expected = "did not refuse someone not invited" if refusal_fails else "refused someone not invited"
+        assert sum(expected in m for _, m in api.logs) == 1
+        # No part of the fingerprint, even short, nor the nickname, nor the text.
+        assert not any(OTHER[:4] in m or "william" in m or "inconnu" in m for _, m in api.logs)
+        await stop(api, task)
+
+    asyncio.run(run())
+
+
 def test_a_private_message_from_a_location_channel_is_ignored_not_refused(node):
     """b2_refuse works only on a b2 private session: a geo:<hash>/<key> author is left unanswered."""
 
