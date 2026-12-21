@@ -102,7 +102,13 @@ def _author(event: dict[str, Any], kind: str, conversation_id: str) -> str:
     return str(event.get("from_peer") or "")
 
 
-# A leading `/word`, after any leading @mentions: a command, never for a correspondent or a group.
+# The end of a name in a b2 mention, `@name#5f6d`: `#` and hexadecimal digits, which tell
+# apart two people with one nickname. Source: NodusRetis 0.33 (2026-12-21), `bitchat_name`
+# and `has_suffix` in crates/b2-app-node/src/view.rs, inserted after "@" by `insert` in
+# apps/b2-app/src/mention.rs. b2 writes four digits; any number is taken off here.
+# No test can see b2 change this form: read the source again at each new version of b2.
+_NAME_SUFFIX = r"#[0-9a-f]+"
+# A leading `/word`, after any leading one-word @mentions: a command, never for a correspondent or a group.
 _COMMAND = re.compile(r"^(?:@\S+\s+)*/[^\s/]")
 
 
@@ -110,10 +116,11 @@ def is_command(text: str, nickname: str = "") -> bool:
     """True for words that start with a `/` command (mentions before it ignored). As in
     ouroboros-rs, only an owner gives commands, in private: from anyone else they are dropped.
     `nickname` is the node's own, read from `b2_status`: b2 lets it hold spaces, so its
-    mention is taken off whole before the other one-word mentions."""
+    mention is taken off whole when it comes first. After any other name with spaces (or the
+    node's, further on), the words are not a command here."""
     words = str(text or "").strip()
     if nickname:
-        words = re.sub(rf"^@{re.escape(nickname)}(?:#[0-9a-f]+)?\s+", "", words, count=1, flags=re.IGNORECASE)
+        words = re.sub(rf"^@{re.escape(nickname)}(?:{_NAME_SUFFIX})?\s+", "", words, count=1, flags=re.IGNORECASE)
     return bool(_COMMAND.match(words))
 
 

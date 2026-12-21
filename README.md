@@ -22,8 +22,11 @@ It follows the invitation model of ouroboros-rs.
 - **Groups**: an owner brings the node into a server or a channel (`/joindre`, or a server
   link pasted alone). Ouroboros reads them and answers there; what is said there is never
   an order.
-- A `/` command from a correspondent or a group (even after a mention) is not
-  passed on: Ouroboros does not answer it.
+- A `/` command from a correspondent or a group is not passed on: Ouroboros does not
+  answer it. Mentions before the command are ignored when they are names of one word, or
+  when the node's own name comes first. After any other name with spaces
+  (`@Other Robot /help`), the text is passed on as an ordinary message. It is never an
+  order.
 - **Anyone else** gets b2's refusal. The model is not called.
 - It keeps no message: not on disk, not in the logs.
 
