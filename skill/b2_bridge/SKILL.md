@@ -79,8 +79,10 @@ the same computer as Ouroboros, under the same user account.
 - **Anyone else** gets b2's refusal (`b2_refuse`, code 1: takes no new correspondents).
   The model is not called.
 - Dialogue lines (`b2-dialog/1`) never reach the chat.
-- A `/` command from a correspondent or a group, even after a mention, never reaches the
-  place.
+- A `/` command from a correspondent or a group does not reach the place. Mentions
+  before the command are ignored when they are names of one word, or when the node's own
+  name comes first. After any other name with spaces, the text goes to the place as an
+  ordinary message, never as an order.
 
 ## What it keeps
 

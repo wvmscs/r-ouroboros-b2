@@ -96,3 +96,20 @@ def test_a_command_after_the_node_s_nickname_with_spaces_is_dropped():
     assert presence.is_command("@Mon Robot /aide", "Mon Robot")
     assert presence.is_command("@mon robot#5f6d /aide", "Mon Robot")
     assert not presence.is_command("@Mon Robot bonjour", "Mon Robot")
+
+
+def test_the_name_of_a_mention_ends_as_b2_writes_it():
+    # NodusRetis writes `nickname#abcd`: "#" and four hexadecimal digits (source: presence._NAME_SUFFIX).
+    assert presence.is_command("@Mon Robot#0a9f /aide", "Mon Robot")
+    # Any number of digits is taken off.
+    assert presence.is_command("@Mon Robot#0a9f1 /aide", "Mon Robot")
+    assert not presence.is_command("@Mon Robot#wxyz /aide", "Mon Robot")
+
+
+def test_a_command_after_another_name_with_spaces_is_passed_on():
+    # As the README says: only names of one word, or the node's own name in first place, are ignored.
+    assert presence.is_command("@Mon Robot @ana#0a9f /aide", "Mon Robot")
+    assert not presence.is_command("@ana @Mon Robot /aide", "Mon Robot")
+    assert not presence.is_command("@Autre Robot /aide", "Mon Robot")
+    assert not presence.is_command("@Autre Robot#0a9f /aide", "Mon Robot")
+    assert place(event("#CLUB", text="@Autre Robot /aide")) is not None
